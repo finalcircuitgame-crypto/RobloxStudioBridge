@@ -6,7 +6,7 @@
 local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
-local StudioService = game:GetService("StudioService")
+local StudioTestService = game:GetService("StudioTestService")
 
 local BASE_URL = "http://127.0.0.1:32145"
 local POLL_INTERVAL = 0.6
@@ -301,13 +301,28 @@ local function handle(requestData: any): any
         if args.confirm ~= true then
             error("play_test requires confirm=true")
         end
-        local ok, err = pcall(function()
-            (StudioService :: any):StartPlayTest()
-        end)
-        if not ok then
-            error("This Studio version does not expose StartPlayTest to plugins: " .. tostring(err))
+        if not StudioTestService.EditModeActive then
+            error("A Studio test session is already active")
         end
-        return { started = true, mode = args.testMode or "Play" }
+        local mode = args.testMode or "Play"
+        if mode ~= "Play" and mode ~= "Run" then
+            error("testMode must be Play or Run")
+        end
+        -- These methods yield until the test session ends, so run them outside
+        -- the request loop and report the launch immediately.
+        task.spawn(function()
+            local ok, err = pcall(function()
+                if mode == "Run" then
+                    StudioTestService:ExecuteRunModeAsync(nil)
+                else
+                    StudioTestService:ExecutePlayModeAsync(nil)
+                end
+            end)
+            if not ok then
+                warn("[RobloxStudioBridge] Could not start Studio test: " .. tostring(err))
+            end
+        end)
+        return { started = true, mode = mode }
     end
 
     error("Unknown tool: " .. tostring(tool))
