@@ -200,7 +200,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function remoteAgentRequest(path: string, body?: unknown): Promise<Response> {
   if (!RELAY_URL || !AGENT_TOKEN) throw new Error("Remote relay is not configured.");
   return fetch(new URL(path, RELAY_URL), {
-    method: body === undefined ? "POST" : "POST",
+    method: "POST",
     headers: {
       authorization: `Bearer ${AGENT_TOKEN}`,
       "content-type": "application/json"
@@ -279,7 +279,9 @@ async function runRemoteWorker(): Promise<void> {
             completed.delete(job.id);
             console.log(`Relay request ${job.id} completed.`);
           } else {
-            console.error(`Could not return relay result: HTTP ${posted.status}`);
+            console.error(`Could not return relay result: HTTP ${posted.status}; retrying.`);
+            await wait(1_000);
+            continue;
           }
           break;
         }
