@@ -34,6 +34,7 @@ This repository does not create cloud resources or deployments.
 - `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role secret; server-side only.
 - `RSB_MCP_TOKEN`: random secret of at least 32 characters for the MCP client.
 - `RSB_DEFAULT_DEVICE_ID`: paired device ID, e.g. `dev-pc`.
+- `RSB_MCP_ALLOWED_HOSTS`: comma-separated public hostnames accepted by MCP DNS-rebinding protection, e.g. `your-project.vercel.app`.
 
 Redeploy after changing environment variables.
 
@@ -58,12 +59,15 @@ The local agent will use these environment variables:
 
 On first start, the agent sends the code to `POST /api/v1/pair`, receives a per-device token, and saves it locally under the current user's home directory at `.roblox-studio-bridge/agent-token`. Remove `RSB_PAIRING_CODE` after pairing. The raw token is stored hashed in Supabase and is never printed to the console.
 
-## 5. Remote MCP client
+## 5. Remote MCP clients
 
-Configure the MCP server with `RSB_RELAY_URL`, `RSB_MCP_TOKEN`, and `RSB_DEVICE_ID`. The MCP client never receives the agent token or Supabase service-role key.
+The gateway exposes a real Streamable HTTP MCP endpoint at `https://your-project.vercel.app/api/mcp`. Configure an MCP client that supports remote Streamable HTTP with that URL and a bearer token using `RSB_MCP_TOKEN`. The MCP client never receives the agent token or Supabase service-role key.
+
+The repository also keeps a stdio MCP server. For that process, set `RSB_RELAY_URL` and `RSB_MCP_TOKEN`; it uses the REST queue endpoints internally. `RSB_DEVICE_ID` is needed by the Windows agent, not by the MCP client.
 
 ## API routes
 
+- `POST /api/mcp` — remote Streamable HTTP MCP endpoint (stateless; bearer-token authenticated)
 - `GET /api/health`
 - `POST /api/v1/pair`
 - `POST /api/v1/agent/next`
