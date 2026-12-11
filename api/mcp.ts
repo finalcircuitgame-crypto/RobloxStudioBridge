@@ -1,0 +1,136 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { db, requireMcp } from "./_lib/relay";
+
+export const config = { api: { bodyParser: false } };
+
+async function callStudio(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
+  if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
+
+  const id = randomUUID();
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + 45_000);
+  const { error: insertError } = await db().from("bridge_requests").insert({
+    request_id: id,
+    device_id: deviceId,
+    tool_name: tool,
+    args,
+    status: "queued",
+    created_at: createdAt.toISOString(),
+    expires_at: expiresAt.toISOString()
+  });
+  if (insertError) throw new Error("Could not queue the Studio request.");
+
+  const deadline = Date.now() + 40_000;
+  while (Date.now() < deadline) {
+    await delay(750);
+    const { data, error } = await db().from("bridge_requests")
+      .select("status,result,error,expires_at,result_read_at")
+      .eq("request_id", id)
+      .maybeSingle();
+    if (error) throw new Error("Could not read the Studio request result.");
+    if (!data) throw new Error("Studio request expired or disappeared.");
+    if (data.status === "completed" || data.status === "failed") {
+      if (data.result_read_at) throw new Error("Studio result was already collected.");
+      const { error: ackError } = await db().from("bridge_requests")
+        .update({ result_read_at: new Date().toISOString() })
+        .eq("request_id", id)
+        .is("result_read_at", null);
+      if (ackError) throw new Error("Could not acknowledge the Studio result.");
+      if (data.status === "failed") throw new Error(data.error ?? "Studio operation failed.");
+      return data.result;
+    }
+    if (new Date(data.expires_at).getTime() <= Date.now()) {
+      throw new Error("Studio request expired. Check that the Windows agent and Studio plugin are running.");
+    }
+  }
+  throw new Error("Timed out waiting for Roblox Studio.");
+}
+
+function registerTools(server: McpServer): void {
+  server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state"), null, 2) }]
+  }));
+
+  server.tool("get_explorer_tree", "Read a bounded Explorer hierarchy snapshot. Does not modify the place.", {
+    path: z.string().default("game"),
+    maxDepth: z.number().int().min(1).max(8).default(4)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_explorer_tree", args), null, 2) }]
+  }));
+
+  server.tool("script_read", "Read the source of a Script, LocalScript, or ModuleScript by Explorer path.", {
+    path: z.string().min(1).max(512)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("script_read", args), null, 2) }]
+  }));
+
+  server.tool("script_edit", "Replace a script's complete source. Requires confirm=true because this changes the place.", {
+    path: z.string().min(1).max(512),
+    source: z.string().max(200_000),
+    confirm: z.literal(true)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("script_edit", args), null, 2) }]
+  }));
+
+  server.tool("script_create", "Create a new script under an existing parent. Requires confirm=true.", {
+    parentPath: z.string().min(1).max(512),
+    name: z.string().min(1).max(100),
+    className: z.enum(["Script", "LocalScript", "ModuleScript"]),
+    source: z.string().max(200_000),
+    confirm: z.literal(true)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("script_create", args), null, 2) }]
+  }));
+
+  server.tool("output_get", "Retrieve recent Roblox Studio Output messages.", {
+    limit: z.number().int().min(1).max(200).default(50)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("output_get", args), null, 2) }]
+  }));
+
+  server.tool("play_test", "Start a Studio play test. Requires confirm=true.", {
+    confirm: z.literal(true),
+    testMode: z.enum(["Play", "Run"]).default("Play")
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("play_test", args), null, 2) }]
+  }));
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader("Cache-Control", "no-store");
+  if (!requireMcp(req, res)) return;
+
+  const allowedHosts = (process.env.RSB_MCP_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean);
+  if (allowedHosts.length === 0) {
+    return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
+  }
+
+  const server = new McpServer({ name: "roblox-studio-bridge", version: "0.2.0" });
+  registerTools(server);
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+    enableDnsRebindingProtection: true,
+    allowedHosts
+  });
+
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  } catch (error) {
+    console.error("MCP HTTP handler failed", error);
+    if (!res.headersSent) res.status(500).json({ error: "MCP request failed" });
+  } finally {
+    await transport.close().catch(() => undefined);
+    await server.close().catch(() => undefined);
+  }
+}
