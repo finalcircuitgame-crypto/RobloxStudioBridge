@@ -54,9 +54,9 @@ The local agent will use these environment variables:
 - `RSB_RELAY_URL`: deployed Vercel origin.
 - `RSB_DEVICE_ID`: same device ID used above.
 - `RSB_PAIRING_CODE`: one-time code (first pairing only).
-- `RSB_AGENT_TOKEN`: save the returned per-device token here and remove the pairing code.
+- `RSB_AGENT_TOKEN`: optional if the local agent has already saved a paired token.
 
-Pairing uses `POST /api/v1/pair`. The raw agent token is returned once and is stored hashed in Supabase.
+On first start, the agent sends the code to `POST /api/v1/pair`, receives a per-device token, and saves it locally under the current user's home directory at `.roblox-studio-bridge/agent-token`. Remove `RSB_PAIRING_CODE` after pairing. The raw token is stored hashed in Supabase and is never printed to the console.
 
 ## 5. Remote MCP client
 
@@ -84,4 +84,4 @@ Responses use `Cache-Control: no-store`. Relay tables have RLS enabled, and anon
 
 ## Remaining integration work
 
-These API routes and SQL migration are the remote relay foundation. The Windows agent's outbound relay worker and MCP server's remote transport still need to be connected and tested. Do not configure a production MCP client until that integration is complete.
+The Windows agent outbound relay worker and MCP server remote transport are implemented. They still need a dependency install/build, SQL migration validation, and end-to-end test against a real Vercel/Supabase deployment before production use.
