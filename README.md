@@ -79,11 +79,19 @@ Each event includes a timestamp, severity, component, event name, message, and s
 
 **OAuth visibility boundary:** Supabase hosts the OAuth authorization and token endpoints. Failures entirely inside Supabase's authorization-code/consent flow are not visible to this application unless Supabase exposes them through a configured Auth log/monitoring integration. The gateway can record missing, invalid, or rejected access tokens once a request reaches `/api/mcp`. If OAuth is completely broken, ChatGPT cannot call an authenticated MCP diagnostics tool until authentication works again; the recorded gateway events can then be inspected with `get_diagnostics`.
 
+## Multi-window Studio sessions
+
+Each running Studio plugin instance registers a unique runtime session ID and refreshes its heartbeat every four seconds. The local agent tracks sessions independently, expires sessions after 15 seconds without a heartbeat, and only hands a queued request to the Studio window it targets. This prevents two open Studio windows from claiming each other's requests.
+
+Use `list_studio_sessions` to see connected windows, place names, PlaceIds, session IDs, and the current selection. Use `select_studio_session` with one of those session IDs to choose the destination for subsequent Studio commands. The selection is held by the local agent process and applies to MCP requests routed through that agent. If the selected Studio window closes, the agent automatically falls back to another live session.
+
 ## Implemented MCP tools
 
 | Tool | Behavior |
 |---|---|
 | `get_diagnostics` | Reads recent sanitized gateway diagnostics |
+| `list_studio_sessions` | Lists connected Studio windows and the active selection |
+| `select_studio_session` | Selects the Studio window that receives subsequent commands |
 | `get_studio_state` | Reports place and Studio session information |
 | `get_explorer_tree` | Reads a bounded Explorer hierarchy (depth 1–8) |
 | `script_read` | Reads Script, LocalScript, or ModuleScript source |
