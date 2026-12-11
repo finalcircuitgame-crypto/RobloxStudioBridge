@@ -1,6 +1,8 @@
 export const PROTOCOL_VERSION = 1;
 
 export const TOOL_NAMES = [
+  "list_studio_sessions",
+  "select_studio_session",
   "get_studio_state",
   "get_explorer_tree",
   "script_read",
@@ -19,6 +21,7 @@ export interface BridgeRequest {
   args: Record<string, unknown>;
   createdAt: number;
   expiresAt: number;
+  targetStudioId?: string;
 }
 
 export interface BridgeResult {
@@ -34,6 +37,7 @@ export interface PluginIdentity {
   placeName?: string;
   jobId?: string;
   connectedAt: number;
+  lastSeenAt: number;
 }
 
 export function isToolName(value: unknown): value is ToolName {

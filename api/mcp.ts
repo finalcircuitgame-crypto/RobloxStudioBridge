@@ -105,6 +105,12 @@ function registerTools(server: McpServer, context: RequestContext): void {
     }
   });
 
+  server.tool("list_studio_sessions", "List connected Roblox Studio windows, their open places, and the currently selected session.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("list_studio_sessions", {}, context), null, 2) }]
+  }));
+  server.tool("select_studio_session", "Choose which connected Roblox Studio window receives subsequent Studio commands. Use a studioId returned by list_studio_sessions.", {
+    studioId: z.string().min(1).max(128)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("select_studio_session", args, context), null, 2) }] }));
   server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
     content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state", {}, context), null, 2) }]
   }));

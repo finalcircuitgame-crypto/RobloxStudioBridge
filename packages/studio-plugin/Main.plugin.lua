@@ -13,6 +13,7 @@ local POLL_INTERVAL = 0.6
 local MAX_LOG_LINES = 200
 local MAX_TREE_DEPTH = 8
 local MAX_SCRIPT_BYTES = 200000
+local HEARTBEAT_INTERVAL = 4
 
 local toolbar = plugin:CreateToolbar("RobloxStudioBridge")
 local toggleButton = toolbar:CreateButton(
@@ -112,6 +113,9 @@ local infoLabel = label(
 
 local connected = false
 local token = tostring(plugin:GetSetting("RSB_TOKEN") or "")
+-- A runtime GUID distinguishes Studio windows even when they open the same place.
+local studioId = HttpService:GenerateGUID(false)
+local lastHelloAt = 0
 local logs: {string} = {}
 
 local function request(method: string, path: string, body: any?): (boolean, any)
@@ -216,7 +220,7 @@ local function handle(requestData: any): any
 
     if tool == "get_studio_state" then
         return {
-            studioId = tostring(game.PlaceId) .. ":" .. tostring(game.JobId),
+            studioId = studioId,
             placeId = game.PlaceId,
             placeName = game.Name,
             jobId = game.JobId,
@@ -367,6 +371,7 @@ saveButton.MouseButton1Click:Connect(function()
     local ok, result = sendHello()
     if ok then
         connected = true
+        lastHelloAt = os.clock()
         setStatus("connected to local agent", true)
     else
         connected = false
@@ -390,14 +395,20 @@ task.spawn(function()
             if not connected then
                 local ok = sendHello()
                 connected = ok
+                if ok then lastHelloAt = os.clock() end
                 if not ok then
                     setStatus("cannot reach local agent; check it is running and HTTP Requests are enabled")
                 else
                     setStatus("connected to local agent", true)
                 end
+            elseif os.clock() - lastHelloAt >= HEARTBEAT_INTERVAL then
+                local ok, heartbeatError = sendHello()
+                connected = ok
+                lastHelloAt = os.clock()
+                if not ok then setStatus(tostring(heartbeatError)) end
             end
             if connected then
-                local ok, job = request("GET", "/v1/plugin/next")
+                local ok, job = request("GET", "/v1/plugin/next?studioId=" .. HttpService:UrlEncode(studioId))
                 if not ok then
                     connected = false
                     setStatus(tostring(job))
