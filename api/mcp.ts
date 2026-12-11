@@ -97,27 +97,74 @@ function registerTools(server: McpServer): void {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  let stage = "request_received";
+  const trace = (event: string, details: Record<string, unknown> = {}) => {
+    console.info("[RSB:MCP]", JSON.stringify({
+      requestId, event, stage, elapsedMs: Date.now() - startedAt,
+      method: req.method, path: req.url?.split("?")[0], ...details
+    }));
+  };
+
   res.setHeader("Cache-Control", "no-store");
-  if (!(await requireMcp(req, res))) return;
-  const allowedHosts = (process.env.RSB_MCP_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean);
-  if (allowedHosts.length === 0) {
-    await logDiagnostic("ERROR", "config", "mcp.allowed_hosts_missing", "RSB_MCP_ALLOWED_HOSTS is not configured.");
-    return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
-  }
-  const server = new McpServer({ name: "roblox-studio-bridge", version: "0.4.0" });
-  registerTools(server);
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts
-  });
+  res.once("finish", () => trace("response_finished", { statusCode: res.statusCode }));
+  res.once("close", () => trace("response_closed", { statusCode: res.statusCode, writableEnded: res.writableEnded }));
+  trace("handler_started", { contentType: req.headers["content-type"] ?? null, accept: req.headers.accept ?? null });
+
   try {
-    await server.connect(transport);
-    await transport.handleRequest(req, res);
+    stage = "oauth_validation";
+    trace("oauth_validation_started");
+    if (!(await requireMcp(req, res))) {
+      stage = "oauth_rejected";
+      trace("oauth_validation_rejected", { statusCode: res.statusCode });
+      return;
+    }
+    stage = "oauth_validated";
+    trace("oauth_validation_succeeded");
+
+    const allowedHosts = (process.env.RSB_MCP_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean);
+    if (allowedHosts.length === 0) {
+      stage = "configuration_error";
+      trace("allowed_hosts_missing");
+      await logDiagnostic("ERROR", "config", "mcp.allowed_hosts_missing", "RSB_MCP_ALLOWED_HOSTS is not configured.");
+      return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
+    }
+
+    stage = "server_setup";
+    const server = new McpServer({ name: "roblox-studio-bridge", version: "0.4.0" });
+    registerTools(server);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts
+    });
+    try {
+      stage = "server_connect";
+      trace("server_connect_started");
+      await server.connect(transport);
+      stage = "transport_handle_request";
+      trace("server_connect_completed");
+      trace("transport_handle_request_started");
+      await transport.handleRequest(req, res);
+      stage = "transport_handle_request_completed";
+      trace("transport_handle_request_completed");
+    } finally {
+      stage = "transport_cleanup";
+      trace("transport_cleanup_started");
+      await transport.close().catch((error) => trace("transport_close_failed", {
+        error: error instanceof Error ? error.message : "unknown"
+      }));
+      await server.close().catch((error) => trace("server_close_failed", {
+        error: error instanceof Error ? error.message : "unknown"
+      }));
+      trace("transport_cleanup_completed");
+    }
   } catch (error) {
+    stage = "handler_error";
+    trace("handler_failed", { error: error instanceof Error ? error.message : "unknown" });
     await logDiagnostic("ERROR", "mcp", "mcp.http_handler_failed", error instanceof Error ? error.message : "Unknown MCP HTTP handler failure.");
     console.error("MCP HTTP handler failed", error);
     if (!res.headersSent) res.status(500).json({ error: "MCP request failed" });
   } finally {
-    await transport.close().catch(() => undefined);
-    await server.close().catch(() => undefined);
+    trace("handler_finished");
   }
 }
