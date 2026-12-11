@@ -4,11 +4,11 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { db, requireMcp } from "./_lib/relay";
+import { db, logDiagnostic, readDiagnostics, requireMcp } from "./_lib/relay";
 
 export const config = { api: { bodyParser: false } };
 
-async function callStudio(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
+async function callStudioInternal(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
   if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
   const id = randomUUID();
@@ -18,7 +18,13 @@ async function callStudio(tool: string, args: Record<string, unknown> = {}): Pro
     request_id: id, device_id: deviceId, tool_name: tool, args, status: "queued",
     created_at: createdAt.toISOString(), expires_at: expiresAt.toISOString()
   });
-  if (insertError) throw new Error("Could not queue the Studio request.");
+  if (insertError) {
+    await logDiagnostic("ERROR", "relay", "relay.request_enqueue_failed", "Could not queue a Studio request.", {
+      tool, databaseError: insertError.message
+    });
+    throw new Error("Could not queue the Studio request.");
+  }
+  await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", { tool, requestId: id });
   const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
     await delay(750);
@@ -32,6 +38,7 @@ async function callStudio(tool: string, args: Record<string, unknown> = {}): Pro
         .eq("request_id", id).is("result_read_at", null);
       if (ackError) throw new Error("Could not acknowledge the Studio result.");
       if (data.status === "failed") throw new Error(data.error ?? "Studio operation failed.");
+      await logDiagnostic("INFO", "mcp", "mcp.studio_request_completed", "Roblox Studio returned a successful tool result.", { tool, requestId: id });
       return data.result;
     }
     if (new Date(data.expires_at).getTime() <= Date.now()) throw new Error("Studio request expired. Check that the Windows agent and Studio plugin are running.");
@@ -39,7 +46,32 @@ async function callStudio(tool: string, args: Record<string, unknown> = {}): Pro
   throw new Error("Timed out waiting for Roblox Studio.");
 }
 
+async function callStudio(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  try {
+    return await callStudioInternal(tool, args);
+  } catch (error) {
+    await logDiagnostic("ERROR", "mcp", "mcp.studio_request_failed", error instanceof Error ? error.message : "Unknown Studio request failure.", {
+      tool
+    });
+    throw error;
+  }
+}
+
 function registerTools(server: McpServer): void {
+  server.tool("get_diagnostics", "Read recent RobloxStudioBridge service diagnostics, including OAuth validation, relay, MCP, and connection failures. Secrets and credentials are redacted. This tool can only show events recorded by the gateway; Supabase-managed OAuth authorization-code exchange internals may not be available here.", {
+    limit: z.number().int().min(1).max(100).default(50)
+  }, async (args) => {
+    try {
+      const logs = await readDiagnostics(args.limit);
+      return { content: [{ type: "text", text: JSON.stringify({ count: logs.length, logs }, null, 2) }] };
+    } catch (error) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: error instanceof Error ? error.message : "Could not retrieve diagnostics." }]
+      };
+    }
+  });
+
   server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
     content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state"), null, 2) }]
   }));
@@ -68,8 +100,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (!(await requireMcp(req, res))) return;
   const allowedHosts = (process.env.RSB_MCP_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean);
-  if (allowedHosts.length === 0) return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
-  const server = new McpServer({ name: "roblox-studio-bridge", version: "0.3.0" });
+  if (allowedHosts.length === 0) {
+    await logDiagnostic("ERROR", "config", "mcp.allowed_hosts_missing", "RSB_MCP_ALLOWED_HOSTS is not configured.");
+    return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
+  }
+  const server = new McpServer({ name: "roblox-studio-bridge", version: "0.4.0" });
   registerTools(server);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts
@@ -78,6 +113,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await server.connect(transport);
     await transport.handleRequest(req, res);
   } catch (error) {
+    await logDiagnostic("ERROR", "mcp", "mcp.http_handler_failed", error instanceof Error ? error.message : "Unknown MCP HTTP handler failure.");
     console.error("MCP HTTP handler failed", error);
     if (!res.headersSent) res.status(500).json({ error: "MCP request failed" });
   } finally {
