@@ -68,7 +68,7 @@ Email confirmation may be required depending on your Supabase Auth settings. If 
 
 ## Diagnostics
 
-The remote MCP gateway stores a bounded, credential-redacted diagnostic history in `public.bridge_diagnostics`. Apply the migration `supabase/migrations/20261211000100_bridge_diagnostics.sql` before deploying this version.
+The remote MCP gateway stores a credential-redacted diagnostic history in `public.bridge_diagnostics` and automatically expires entries older than 14 days. Apply the migration `supabase/migrations/20261211000100_bridge_diagnostics.sql` before deploying this version.
 
 The `get_diagnostics` MCP tool returns the most recent 1–100 events, including:
 - OAuth access-token missing/validation failures and allowlist mismatches observed by the gateway.
