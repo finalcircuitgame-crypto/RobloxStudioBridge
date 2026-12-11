@@ -116,15 +116,20 @@ local logs: {string} = {}
 
 local function request(method: string, path: string, body: any?): (boolean, any)
     local ok, response = pcall(function()
-        return HttpService:RequestAsync({
+        -- Roblox rejects request options that include a Body on GET requests.
+        -- Only attach JSON headers and a body when the caller supplied a payload.
+        local options: {[string]: any} = {
             Url = BASE_URL .. path,
             Method = method,
             Headers = {
-                ["Authorization"] = "Bearer " .. token,
-                ["Content-Type"] = "application/json"
-            },
-            Body = body ~= nil and HttpService:JSONEncode(body) or ""
-        })
+                ["Authorization"] = "Bearer " .. token
+            }
+        }
+        if body ~= nil then
+            options.Headers["Content-Type"] = "application/json"
+            options.Body = HttpService:JSONEncode(body)
+        end
+        return HttpService:RequestAsync(options)
     end)
     if not ok then
         return false, tostring(response)
