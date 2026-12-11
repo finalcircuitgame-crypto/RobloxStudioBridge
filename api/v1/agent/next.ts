@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { db, methodNotAllowed, requireAgent } from "../../../_lib/relay";
+import { db, methodNotAllowed, requireAgent } from "../../_lib/relay";
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") return methodNotAllowed(res, ["POST"]);
