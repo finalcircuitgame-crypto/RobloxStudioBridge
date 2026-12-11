@@ -17,8 +17,10 @@ try{
  const session=await supabase.auth.getSession();if(!session.data.session){goLogin();throw new Error("Redirecting to sign in…")}
  const result=await supabase.auth.oauth.getAuthorizationDetails(authorizationId);if(result.error)throw result.error;
  const details=result.data;
- document.querySelector("#client").textContent=details.client?.name||details.client_name||"ChatGPT client";
- const scopes=Array.isArray(details.scopes)?details.scopes:(details.scope||"").split(" ").filter(Boolean);
+ if(!("authorization_id" in details)){location.assign(details.redirect_url);throw new Error("Redirecting to the already-approved client…")}
+ document.querySelector("#client").textContent=details.client?.name||"ChatGPT client";
+ const redirect=document.createElement("p");redirect.textContent="Redirect URI: "+details.redirect_uri;document.querySelector(".card").insertBefore(redirect,document.querySelector("ul"));
+ const scopes=(details.scope||"").split(" ").filter(Boolean);
  const list=document.querySelector("#scopes");for(const scope of scopes){const li=document.createElement("li");li.textContent=scope;list.append(li)}
  approve.disabled=false;deny.disabled=false;
  async function finish(action){approve.disabled=true;deny.disabled=true;status.textContent=action==="approve"?"Approving…":"Denying…";
