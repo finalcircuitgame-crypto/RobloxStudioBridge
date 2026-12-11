@@ -178,3 +178,88 @@ server.listen(PORT, HOST, () => {
   console.log(`RobloxStudioBridge agent listening on http://${HOST}:${PORT}`);
   console.log("Loopback-only listener enabled. Never expose this port to the public internet.");
 });
+
+
+const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
+const DEVICE_ID = process.env.RSB_DEVICE_ID;
+const AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
+const remoteConfigCount = [RELAY_URL, DEVICE_ID, AGENT_TOKEN].filter(Boolean).length;
+if (remoteConfigCount !== 0 && remoteConfigCount !== 3) {
+  throw new Error("Remote mode requires RSB_RELAY_URL, RSB_DEVICE_ID, and RSB_AGENT_TOKEN together.");
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function remoteAgentRequest(path: string, body?: unknown): Promise<Response> {
+  if (!RELAY_URL || !AGENT_TOKEN) throw new Error("Remote relay is not configured.");
+  return fetch(new URL(path, RELAY_URL), {
+    method: body === undefined ? "POST" : "POST",
+    headers: {
+      authorization: `Bearer ${AGENT_TOKEN}`,
+      "content-type": "application/json"
+    },
+    body: body === undefined ? "{}" : JSON.stringify(body),
+    signal: AbortSignal.timeout(8_000)
+  });
+}
+
+async function runRemoteWorker(): Promise<void> {
+  if (!RELAY_URL || !DEVICE_ID || !AGENT_TOKEN) return;
+  console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
+  while (true) {
+    try {
+      const response = await remoteAgentRequest("/api/v1/agent/next");
+      if (response.status === 204) {
+        await wait(900);
+        continue;
+      }
+      if (!response.ok) {
+        console.error(`Relay poll failed: HTTP ${response.status}`);
+        await wait(2_000);
+        continue;
+      }
+
+      const job = await response.json() as BridgeRequest;
+      if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
+          typeof job.args !== "object" || job.args === null) {
+        console.error("Relay returned a malformed job; ignoring it.");
+        await wait(1_000);
+        continue;
+      }
+      if (job.expiresAt <= Date.now()) continue;
+
+      pending.set(job.id, job);
+      console.log(`Relay request ${job.id} queued for the Studio plugin.`);
+
+      while (Date.now() < job.expiresAt) {
+        const result = completed.get(job.id);
+        if (result) {
+          const posted = await remoteAgentRequest("/api/v1/agent/result", result);
+          if (posted.ok) {
+            completed.delete(job.id);
+            console.log(`Relay request ${job.id} completed.`);
+          } else {
+            console.error(`Could not return relay result: HTTP ${posted.status}`);
+          }
+          break;
+        }
+        if (!pending.has(job.id) && !inFlight.has(job.id)) {
+          // The plugin never claimed the request; allow its relay lease to expire.
+          break;
+        }
+        await wait(250);
+      }
+
+      pending.delete(job.id);
+      inFlight.delete(job.id);
+      completed.delete(job.id);
+    } catch (error) {
+      console.error("Remote relay worker error:", error instanceof Error ? error.message : error);
+      await wait(2_000);
+    }
+  }
+}
+
+if (RELAY_URL) {
+  void runRemoteWorker();
+}
