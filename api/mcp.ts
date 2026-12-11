@@ -28,7 +28,7 @@ function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   return safe;
 }
 
-async function callStudioInternal(tool: string, args: Record<string, unknown> = {}, context: RequestContext): Promise<unknown> {
+async function callStudioInternal(tool: string, args: Record<string, unknown>, context: RequestContext): Promise<unknown> {
   const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
   if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
   const id = randomUUID();
@@ -77,7 +77,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown> = 
   throw new Error("Timed out waiting for Roblox Studio.");
 }
 
-async function callStudio(tool: string, args: Record<string, unknown> = {}, context: RequestContext): Promise<unknown> {
+async function callStudio(tool: string, args: Record<string, unknown>, context: RequestContext): Promise<unknown> {
   try {
     return await callStudioInternal(tool, args, context);
   } catch (error) {
