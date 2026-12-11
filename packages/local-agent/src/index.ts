@@ -1,18 +1,28 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { isToolName, type BridgeRequest, type BridgeResult, type PluginIdentity } from "../../../shared/protocol/src/index.js";
+import {
+  isToolName,
+  type BridgeRequest,
+  type BridgeResult,
+  type PluginIdentity
+} from "../../../shared/protocol/src/index.js";
 
 const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
 const TOKEN = process.env.RSB_TOKEN;
 const REQUEST_TTL_MS = 30_000;
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_COMPLETED = 500;
 
 if (!TOKEN || TOKEN.length < 32) {
   throw new Error("Set RSB_TOKEN to a random secret of at least 32 characters. See .env.example.");
 }
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  throw new Error("RSB_PORT must be a valid TCP port.");
+}
 
 const pending = new Map<string, BridgeRequest>();
+const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
 let studio: PluginIdentity | null = null;
 
@@ -24,7 +34,11 @@ function authorized(req: IncomingMessage): boolean {
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff"
+  });
   res.end(JSON.stringify(body));
 }
 
@@ -40,19 +54,51 @@ async function readJson(req: IncomingMessage): Promise<any> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+function pruneExpired(): void {
+  const now = Date.now();
+  for (const [id, item] of pending) {
+    if (item.expiresAt <= now) pending.delete(id);
+  }
+  for (const [id, item] of inFlight) {
+    if (item.expiresAt <= now) inFlight.delete(id);
+  }
+  for (const [id, result] of completed) {
+    // Results are retained only briefly so a polling MCP client can collect them.
+    const request = inFlight.get(id);
+    if (!request && completed.size > MAX_COMPLETED) completed.delete(id);
+    void result;
+  }
+  while (completed.size > MAX_COMPLETED) {
+    const oldest = completed.keys().next().value as string | undefined;
+    if (!oldest) break;
+    completed.delete(oldest);
+  }
+}
+
 const server = createServer(async (req, res) => {
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
 
   const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
   try {
+    pruneExpired();
+
     if (req.method === "GET" && url.pathname === "/health") {
-      return send(res, 200, { ok: true, protocolVersion: 1, studioConnected: studio !== null });
+      return send(res, 200, {
+        ok: true,
+        protocolVersion: 1,
+        studioConnected: studio !== null,
+        queuedRequests: pending.size,
+        inFlightRequests: inFlight.size
+      });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/mcp/requests") {
       const body = await readJson(req);
-      if (!isToolName(body?.tool) || typeof body.args !== "object" || body.args === null) {
+      if (!isToolName(body?.tool) || typeof body.args !== "object" || body.args === null || Array.isArray(body.args)) {
         return send(res, 400, { error: "Invalid tool request" });
+      }
+      if (pending.size + inFlight.size >= 100) {
+        return send(res, 429, { error: "Too many outstanding requests" });
       }
       const now = Date.now();
       const item: BridgeRequest = {
@@ -68,42 +114,53 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/v1/mcp/results/")) {
-      const id = url.pathname.split("/").at(-1) ?? "";
+      const id = url.pathname.slice("/v1/mcp/results/".length);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return send(res, 400, { error: "Invalid request ID" });
       const result = completed.get(id);
       if (result) {
         completed.delete(id);
         return send(res, 200, result);
       }
-      const queued = pending.has(id);
+      const queued = pending.has(id) || inFlight.has(id);
       return send(res, queued ? 202 : 404, { status: queued ? "pending" : "expired" });
     }
 
     if (req.method === "GET" && url.pathname === "/v1/plugin/next") {
-      const now = Date.now();
-      for (const [id, item] of pending) {
-        if (item.expiresAt <= now) pending.delete(id);
-      }
       const item = pending.values().next().value as BridgeRequest | undefined;
       if (!item) return send(res, 204, {});
       pending.delete(item.id);
+      inFlight.set(item.id, item);
       return send(res, 200, item);
     }
 
     if (req.method === "POST" && url.pathname === "/v1/plugin/hello") {
       const body = await readJson(req);
-      if (typeof body?.studioId !== "string" || body.studioId.length > 128) {
+      if (typeof body?.studioId !== "string" || body.studioId.length < 1 || body.studioId.length > 128) {
         return send(res, 400, { error: "Invalid Studio identity" });
       }
-      studio = { ...body, connectedAt: Date.now() } as PluginIdentity;
+      studio = {
+        studioId: body.studioId,
+        placeId: Number.isSafeInteger(body.placeId) ? body.placeId : undefined,
+        placeName: typeof body.placeName === "string" ? body.placeName.slice(0, 128) : undefined,
+        jobId: typeof body.jobId === "string" ? body.jobId.slice(0, 128) : undefined,
+        connectedAt: Date.now()
+      };
       return send(res, 200, { ok: true });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/plugin/result") {
       const body = await readJson(req) as BridgeResult;
-      if (typeof body?.id !== "string" || body.id.length > 64 || typeof body.ok !== "boolean") {
-        return send(res, 400, { error: "Invalid result" });
+      if (typeof body?.id !== "string" || !inFlight.has(body.id) || typeof body.ok !== "boolean") {
+        return send(res, 400, { error: "Unknown request or invalid result" });
       }
-      completed.set(body.id, body);
+      const result: BridgeResult = {
+        id: body.id,
+        ok: body.ok,
+        ...(body.ok ? { result: body.result } : { error: String(body.error ?? "Studio operation failed").slice(0, 2000) })
+      };
+      inFlight.delete(body.id);
+      completed.set(body.id, result);
+      pruneExpired();
       return send(res, 200, { ok: true });
     }
 
