@@ -58,7 +58,7 @@ The Windows agent makes outbound requests to the relay. The local PC does not ne
 
 ## Remote relay setup
 
-See [docs/REMOTE_RELAY.md](docs/REMOTE_RELAY.md). Remote mode uses Vercel as the HTTPS gateway and Supabase Postgres as durable storage. You must create and configure those cloud projects yourself; no cloud resources are created automatically.
+See [docs/REMOTE_RELAY.md](docs/REMOTE_RELAY.md). Remote mode uses Vercel as the HTTPS gateway and Supabase Postgres as durable storage. The remote MCP endpoint is `/api/mcp` (Streamable HTTP). You must create and configure those cloud projects yourself; no cloud resources are created automatically.
 
 At a high level:
 
