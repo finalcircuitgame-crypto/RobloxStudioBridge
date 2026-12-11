@@ -1,0 +1,13 @@
+{
+  "name": "roblox-studio-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Independent MCP bridge for controlling an authenticated Roblox Studio plugin through a local agent.",
+  "workspaces": ["packages/*", "shared/*"],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev:agent": "npm --workspace @rsb/local-agent run dev",
+    "dev:mcp": "npm --workspace @rsb/mcp-server run dev"
+  },
+  "engines": { "node": ">=20.11.0" }
+}
