@@ -12,7 +12,7 @@ import {
 
 const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
-const TOKEN = process.env.RSB_TOKEN;
+const TOKEN = process.env.RSB_TOKEN ?? "";
 const REQUEST_TTL_MS = 30_000;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_COMPLETED = 500;
