@@ -6,10 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js"
-  },
-  "dependencies": {
-    "@rsb/protocol": "0.1.0"
+    "start": "node dist/packages/local-agent/src/index.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
