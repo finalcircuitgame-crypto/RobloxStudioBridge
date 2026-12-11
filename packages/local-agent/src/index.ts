@@ -197,24 +197,6 @@ if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function summarizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
-  const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(args)) {
-    if (/token|secret|password|authorization|cookie|credential|code/i.test(key)) {
-      safe[key] = "[REDACTED]";
-    } else if (key === "source" && typeof value === "string") {
-      safe.source = { redacted: true, bytes: Buffer.byteLength(value, "utf8") };
-    } else if (Array.isArray(value)) {
-      safe[key] = value.slice(0, 30);
-    } else if (typeof value === "string" && value.length > 1000) {
-      safe[key] = value.slice(0, 1000) + "…[truncated]";
-    } else {
-      safe[key] = value;
-    }
-  }
-  return safe;
-}
-
 async function remoteAgentRequest(path: string, body?: unknown): Promise<Response> {
   if (!RELAY_URL || !AGENT_TOKEN) throw new Error("Remote relay is not configured.");
   return fetch(new URL(path, RELAY_URL), {
@@ -287,16 +269,7 @@ async function runRemoteWorker(): Promise<void> {
       if (job.expiresAt <= Date.now()) continue;
 
       pending.set(job.id, job);
-      const requestStartedAt = Date.now();
-      const trace = {
-        requestId: job.id,
-        tool: job.tool,
-        args: summarizeToolArgs(job.args),
-        source: "MCP caller via Vercel relay",
-        studioDeviceId: DEVICE_ID
-      };
-      console.info("[RSB:TRACE]", JSON.stringify({ event: "relay_request_received", ...trace }));
-      console.log(`Relay request ${job.id} queued for Studio plugin: ${job.tool} ${JSON.stringify(trace.args)}`);
+      console.log(`Relay request ${job.id} queued for the Studio plugin.`);
 
       while (Date.now() < job.expiresAt) {
         const result = completed.get(job.id);
@@ -304,13 +277,7 @@ async function runRemoteWorker(): Promise<void> {
           const posted = await remoteAgentRequest("/api/v1/agent/result", result);
           if (posted.ok) {
             completed.delete(job.id);
-            const durationMs = Date.now() - requestStartedAt;
-            console.info("[RSB:TRACE]", JSON.stringify({
-              event: "relay_request_completed", ...trace, durationMs,
-              outcome: result.ok ? "success" : "failure",
-              error: result.ok ? undefined : result.error
-            }));
-            console.log(`Relay request ${job.id} completed: ${job.tool} (${durationMs}ms, ${result.ok ? "success" : "failure"}).`);
+            console.log(`Relay request ${job.id} completed.`);
           } else {
             console.error(`Could not return relay result: HTTP ${posted.status}; retrying.`);
             await wait(1_000);
