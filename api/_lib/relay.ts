@@ -11,6 +11,48 @@ export function db(): SupabaseClient {
   client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   return client;
 }
+
+export type DiagnosticLevel = "DEBUG" | "INFO" | "WARN" | "ERROR";
+export async function logDiagnostic(
+  level: DiagnosticLevel,
+  component: string,
+  event: string,
+  message: string,
+  details: Record<string, unknown> = {},
+  userId?: string
+): Promise<void> {
+  const safeDetails = { ...details };
+  // Never persist credentials, bearer tokens, authorization headers, or OAuth codes.
+  for (const key of Object.keys(safeDetails)) {
+    if (/token|secret|password|authorization|cookie|code|credential/i.test(key)) {
+      safeDetails[key] = "[REDACTED]";
+    }
+  }
+  try {
+    const { error } = await db().from("bridge_diagnostics").insert({
+      level,
+      component: component.slice(0, 64),
+      event: event.slice(0, 100),
+      message: message.slice(0, 1000),
+      details: safeDetails,
+      user_id: userId ?? null
+    });
+    if (error) console.error("[RobloxStudioBridge] Could not persist diagnostic:", error.message);
+  } catch (error) {
+    console.error("[RobloxStudioBridge] Diagnostic logger failed:", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+export async function readDiagnostics(limit = 50) {
+  const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  const { data, error } = await db().from("bridge_diagnostics")
+    .select("id,created_at,level,component,event,message,details")
+    .order("created_at", { ascending: false })
+    .limit(boundedLimit);
+  if (error) throw new Error("Could not read bridge diagnostics.");
+  return data ?? [];
+}
+
 export function bearer(req: VercelRequest): string {
   const value = req.headers.authorization ?? "";
   return value.startsWith("Bearer ") ? value.slice(7) : "";
@@ -27,25 +69,35 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
   const token = bearer(req);
   const allowedUserId = process.env.RSB_ALLOWED_USER_ID;
   if (!token) {
+    await logDiagnostic("WARN", "oauth", "oauth.missing_access_token", "MCP request arrived without an OAuth access token.", { method: req.method, path: req.url });
     const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(new RegExp("/+$"), "");
     res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
     res.status(401).json({ error: "OAuth access token required" });
     return false;
   }
   if (!allowedUserId) {
+    await logDiagnostic("ERROR", "config", "oauth.allowlist_not_configured", "RSB_ALLOWED_USER_ID is not configured.");
     res.status(503).json({ error: "RSB_ALLOWED_USER_ID is not configured." });
     return false;
   }
   try {
     const { data, error } = await db().auth.getUser(token);
     if (error || !data.user || data.user.id !== allowedUserId) {
+      await logDiagnostic("WARN", "oauth", "oauth.access_token_rejected", "OAuth access token was invalid or the account was not allowlisted.", {
+        authError: error?.message ?? null,
+        userPresent: Boolean(data.user),
+        allowlistedUserMatched: Boolean(data.user && data.user.id === allowedUserId)
+      });
       const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(new RegExp("/+$"), "");
       res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
       res.status(401).json({ error: "Unauthorized" });
       return false;
     }
     return true;
-  } catch {
+  } catch (error) {
+    await logDiagnostic("ERROR", "oauth", "oauth.auth_service_unavailable", "Supabase Auth could not validate the MCP access token.", {
+      error: error instanceof Error ? error.message : "Unknown authentication error"
+    });
     res.status(503).json({ error: "Authentication service unavailable." });
     return false;
   }
