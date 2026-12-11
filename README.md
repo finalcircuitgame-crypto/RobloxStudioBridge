@@ -11,7 +11,7 @@ ChatGPT MCP client
 Vercel MCP gateway + OAuth protected-resource metadata
    | server-only Supabase service-role key
    v
-Supabase Postgres durable queue
+Supabase Postgres durable queue + diagnostic history
    ^
    | outbound HTTPS + per-device agent token
 Windows local agent
@@ -66,10 +66,24 @@ Email confirmation may be required depending on your Supabase Auth settings. If 
 - Pairing codes are single-use and expire. Device tokens are random, device-specific, and stored hashed in Supabase.
 - The Supabase service-role secret stays server-side.
 
+## Diagnostics
+
+The remote MCP gateway stores a bounded, credential-redacted diagnostic history in `public.bridge_diagnostics`. Apply the migration `supabase/migrations/20261211000100_bridge_diagnostics.sql` before deploying this version.
+
+The `get_diagnostics` MCP tool returns the most recent 1–100 events, including:
+- OAuth access-token missing/validation failures and allowlist mismatches observed by the gateway.
+- MCP HTTP handler errors and gateway configuration problems.
+- Relay queue failures, Studio request failures, and timeouts.
+
+Each event includes a timestamp, severity, component, event name, message, and safe structured details. Access is restricted to the server-side service role; the table has RLS enabled and no anon/authenticated grants. Bearer tokens, authorization headers, passwords, secrets, cookies, and OAuth codes must never be logged.
+
+**OAuth visibility boundary:** Supabase hosts the OAuth authorization and token endpoints. Failures entirely inside Supabase's authorization-code/consent flow are not visible to this application unless Supabase exposes them through a configured Auth log/monitoring integration. The gateway can record missing, invalid, or rejected access tokens once a request reaches `/api/mcp`. If OAuth is completely broken, ChatGPT cannot call an authenticated MCP diagnostics tool until authentication works again; the recorded gateway events can then be inspected with `get_diagnostics`.
+
 ## Implemented MCP tools
 
 | Tool | Behavior |
 |---|---|
+| `get_diagnostics` | Reads recent sanitized gateway diagnostics |
 | `get_studio_state` | Reports place and Studio session information |
 | `get_explorer_tree` | Reads a bounded Explorer hierarchy (depth 1–8) |
 | `script_read` | Reads Script, LocalScript, or ModuleScript source |
