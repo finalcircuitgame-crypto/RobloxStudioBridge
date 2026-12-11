@@ -97,6 +97,7 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `script_read` | Reads Script, LocalScript, or ModuleScript source |
 | `script_edit` | Replaces script source; requires `confirm: true` |
 | `script_create` | Creates a Script, LocalScript, or ModuleScript; requires `confirm: true` |
+| `execute_luau` | Executes supplied Luau in the selected Studio plugin context; requires `confirm: true` and a 50 KB code limit |
 | `output_get` | Reads up to 200 Output messages captured since the plugin loaded |
 | `play_test` | Starts Play or Run mode; requires `confirm: true` |
 
@@ -106,4 +107,4 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 - The allowlisted Supabase user UUID is checked on every MCP request.
 - OAuth consent is explicit. Review the client name and requested scopes before approving.
 - Mutating Studio tools require `confirm: true` and are independently validated by the plugin.
-- Arbitrary shell execution and unrestricted arbitrary Luau execution are not part of the tool surface.
+- `execute_luau` runs code with the selected Studio plugin context and can change the open place. Only run code you have reviewed; execution is rejected when the plugin runtime does not expose `loadstring`. The tool does not provide shell access to the Windows PC.
