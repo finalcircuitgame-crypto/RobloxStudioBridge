@@ -2,14 +2,29 @@
 
 This folder contains the executable plugin entry point: `Main.plugin.lua`.
 
-## Install for local development
+## Build the installable plugin model
 
-1. In Roblox Studio, open the Plugins folder from the local plugin management workflow.
-2. Place `Main.plugin.lua` in a plugin package/file recognized by Studio. If using a `.rbxm` plugin model, put the script in the plugin's root as a Script and save it as a local plugin.
-3. Start the local agent from the repository root.
-4. Open the **RobloxStudioBridge** toolbar panel.
-5. Paste the same `RSB_TOKEN` used by the local agent and click **Save token and connect**.
-6. Keep the panel open while sending MCP requests.
+The repository includes a Rojo project file so the plugin can be packaged as a native Roblox model (`.rbxm`).
+
+1. Install [Rojo](https://rojo.space/docs/v7/) and make sure `rojo` is available on your PATH.
+2. From the repository root, run:
+
+   ```powershell
+   npm run build:plugin
+   ```
+
+3. The generated file will be at `dist/RobloxStudioBridge.rbxm`.
+4. In Roblox Studio, use the local plugin workflow to install/save that model as a local plugin. The model contains a Script named `RobloxStudioBridge`; keep it at the model root.
+5. Open the **RobloxStudioBridge** toolbar panel.
+
+The `.rbxm` is a packaged copy of the plugin source at build time. After changing `Main.plugin.lua`, rebuild the model and reinstall/reload the local plugin to pick up the changes.
+
+## Connect
+
+1. Start the local agent from the repository root.
+2. Paste the same `RSB_TOKEN` used by the local agent into the plugin panel.
+3. Click **Save token and connect**.
+4. Keep the panel open while sending MCP requests.
 
 The first localhost request may trigger a Studio plugin network permission prompt. Allow it only when the local agent is running on your own machine.
 
@@ -29,7 +44,3 @@ Script writes, script creation, and play-test launch require explicit `confirm: 
 - The agent must remain bound to loopback (`127.0.0.1`).
 - Do not port-forward or expose the agent port.
 - The plugin does not expose arbitrary shell execution or arbitrary Luau evaluation.
-
-## Current status
-
-This is an initial local implementation. It has not yet been verified in a live Studio session. The relay/cloud gateway and end-to-end tests are still pending.
