@@ -5,62 +5,72 @@ An independent bridge between Roblox Studio and MCP clients. This project does *
 ## Architecture
 
 ```text
-MCP client
-   │ stdio / MCP
-   ▼
-packages/mcp-server (TypeScript)
-   │ authenticated HTTP, loopback only
-   ▼
-packages/local-agent (Node.js on Windows)
-   │ authenticated request queue
-   ▼
+Remote MCP client
+   | HTTPS + MCP gateway token
+   v
+Vercel API routes
+   | Supabase service-role key (server only)
+   v
+Supabase Postgres durable queue
+   ^
+   | outbound HTTPS + per-device agent token
+Windows local agent
+   | authenticated loopback HTTP
+   v
 Roblox Studio plugin (Luau)
-   │
-   ▼
+   |
+   v
 Roblox Studio APIs
 ```
 
-A separate remote gateway/relay is planned for cloud-hosted MCP clients. A local MCP server is not directly reachable by a cloud ChatGPT session; a remote relay is required for that scenario. The relay will use persistent queue storage and short-lived pairing credentials, not Vercel function memory or secrets embedded in the plugin.
+The Windows agent makes outbound requests to the relay. The local PC does not need an inbound public port. The Studio plugin only talks to the loopback agent.
 
 ## Current implementation status
 
-- [x] Independent TypeScript MCP server with seven tools
-- [x] Local Node.js agent with bearer authentication, request expiry, bounded request bodies, and loopback-only binding
-- [x] Shared protocol definitions and an allowlisted tool-name set
-- [x] Explicit confirmation schemas for script writes, script creation, and play-test requests
-- [x] Executable Studio plugin with a dockable settings panel and local-agent polling
-- [x] Studio handlers for state, bounded Explorer snapshots, script read/edit/create, recent Output capture, and Play/Run test launch
-- [ ] End-to-end Studio integration tests
-- [ ] Remote relay / cloud MCP gateway
-- [ ] Persistent queue storage and deployment configuration
+- [x] Independent TypeScript MCP server with seven allowlisted tools
+- [x] Local Node.js agent with bearer authentication, request expiry, bounded bodies, and loopback-only binding
+- [x] Shared protocol definitions
+- [x] Studio plugin with dockable panel and validated Studio operations
+- [x] Vercel API route foundation for pairing, agent queue polling, result submission, and MCP request/result polling
+- [x] Supabase migration for durable queue, one-time pairing codes, device token hashes, and atomic request claims
+- [x] Windows agent outbound relay worker and one-time pairing/token persistence
+- [x] MCP server remote relay transport
+- [ ] End-to-end build and live Studio integration tests
+- [ ] Live Vercel/Supabase deployment and production hardening
 
-**Current stage: local prototype implementation.** The components have been committed, but they have not yet been built or tested together in a live Studio session. Do not treat the bridge as verified until the setup and smoke test below succeed.
+**Status: implementation committed, not yet verified end-to-end.** No Vercel or Supabase project has been created or deployed by this repository work.
 
 ## Requirements
 
 - Node.js 20.11+
 - npm 10+
 - Roblox Studio
+- A Vercel project and Supabase project only if you choose to enable remote mode
 
-## Local setup
+## Local-only setup
 
-1. Clone this repository and run `npm install` from the repository root.
-2. Generate a random secret of at least 32 characters and set it as `RSB_TOKEN` in the environment used by both the local agent and MCP server. Keep it private; do not commit it.
-3. Start the agent with `npm run dev:agent`.
-4. In Roblox Studio, install `packages/studio-plugin/Main.plugin.lua` as a local plugin (for development, use Studio's Plugins folder or package it as a `.rbxm`).
-5. Open the RobloxStudioBridge toolbar button, paste the same token into the panel, and select **Save token and connect**.
-6. Configure your MCP client to launch `packages/mcp-server` with Node.js and pass the same `RSB_TOKEN` plus `RSB_AGENT_URL=http://127.0.0.1:32145`.
+1. Clone this repository and run `npm install`.
+2. Set `RSB_TOKEN` to a random secret of at least 32 characters for the plugin-to-agent connection.
+3. Start the local agent with `npm run dev:agent`.
+4. Install `packages/studio-plugin/Main.plugin.lua` as a local Studio plugin.
+5. Open the RobloxStudioBridge toolbar panel, paste the same `RSB_TOKEN`, and click **Save token and connect**.
+6. Configure the MCP server with the same `RSB_TOKEN` and `RSB_AGENT_URL=http://127.0.0.1:32145`.
 
-Build with:
+## Remote relay setup
 
-```powershell
-npm install
-npm run build
-```
+See [docs/REMOTE_RELAY.md](docs/REMOTE_RELAY.md). Remote mode uses Vercel as the HTTPS gateway and Supabase Postgres as durable storage. You must create and configure those cloud projects yourself; no cloud resources are created automatically.
 
-The local agent binds to `127.0.0.1` by default. The plugin communicates with that loopback address using Studio's plugin HTTP support. Roblox Studio may prompt you to allow the plugin to contact the local address. Keep the agent running while using the bridge.
+At a high level:
 
-## Implemented tools
+1. Apply the SQL migration in `supabase/migrations`.
+2. Configure the Vercel environment variables from the remote setup guide.
+3. Mint a one-time pairing code in Supabase SQL editor.
+4. Start the Windows agent with `RSB_RELAY_URL`, `RSB_DEVICE_ID`, and `RSB_PAIRING_CODE`. It pairs once and saves the returned device token under the current user's home directory in `.roblox-studio-bridge/agent-token`.
+5. Configure the MCP server with `RSB_RELAY_URL` and `RSB_MCP_TOKEN`.
+
+The raw agent token is never embedded in the Studio plugin or committed to Git. The Supabase service-role key stays in Vercel environment variables.
+
+## Implemented MCP tools
 
 | Tool | Behavior |
 |---|---|
@@ -72,21 +82,17 @@ The local agent binds to `127.0.0.1` by default. The plugin communicates with th
 | `output_get` | Reads up to 200 Output messages captured since the plugin loaded |
 | `play_test` | Starts Play or Run mode; requires `confirm: true` |
 
-The plugin enforces path and source-size bounds independently of MCP schema validation. Output capture is not retroactive: it only records messages emitted after the plugin loads.
-
 ## Security
 
-- Keep the agent bound to `127.0.0.1`. Do not expose its port to the internet.
-- Use a unique random token. Never put it in source code, screenshots, or commits.
-- The plugin stores the token in its local plugin settings. Treat that local Studio profile as sensitive and do not share it.
-- Mutating MCP tools require an explicit `confirm: true` argument.
-- The tool surface is allowlisted. Arbitrary shell execution and unrestricted arbitrary Luau execution are intentionally excluded.
-- Requests expire after 30 seconds and request bodies are size-limited.
-- Treat Studio scripts and place content as untrusted input.
+- Keep the local agent bound to `127.0.0.1`. Never port-forward it or expose it publicly.
+- Use separate random secrets for local plugin access and the remote MCP gateway.
+- Pairing codes are single-use and expire.
+- Device tokens are random and stored hashed in Supabase; the local agent stores its token in the user's home directory.
+- The Supabase service-role secret is server-only and must never be exposed to the Studio plugin or MCP client.
+- Relay tables have RLS enabled and direct anon/authenticated access revoked.
+- Mutating Studio tools require `confirm: true` and are independently validated by the plugin.
+- Arbitrary shell execution and unrestricted arbitrary Luau execution are not part of the tool surface.
 
-## Known limitations
+## Verification status
 
-- This is a local prototype, not the cloud relay. It does not make a local Studio instance reachable by a cloud-hosted ChatGPT session.
-- The plugin polls while its dock widget is open. Keep the panel open while issuing MCP requests.
-- The bridge has not yet been compiled or exercised in a live Studio session. API/runtime compatibility still needs an end-to-end smoke test.
-- The relay will require a durable queue and authenticated pairing. No cloud resources have been created or deployed, and no cloud charges have been incurred.
+The repository changes have been committed, but no local npm build, SQL migration, Vercel deployment, or live Roblox Studio test has been run in this session. Treat this as an implementation candidate until those checks pass.
