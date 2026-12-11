@@ -8,6 +8,7 @@ export const TOOL_NAMES = [
   "script_read",
   "script_edit",
   "script_create",
+  "execute_luau",
   "output_get",
   "play_test"
 ] as const;
