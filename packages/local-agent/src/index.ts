@@ -27,7 +27,43 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 const pending = new Map<string, BridgeRequest>();
 const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
-let studio: PluginIdentity | null = null;
+const studios = new Map<string, PluginIdentity>();
+let selectedStudioId: string | null = null;
+const SESSION_TTL_MS = 15_000;
+
+function getStudioSessions() {
+  const now = Date.now();
+  for (const [id, studio] of studios) {
+    if (now - studio.lastSeenAt > SESSION_TTL_MS) {
+      studios.delete(id);
+      if (selectedStudioId === id) selectedStudioId = null;
+    }
+  }
+  if (!selectedStudioId || !studios.has(selectedStudioId)) selectedStudioId = studios.keys().next().value ?? null;
+  return {
+    sessions: [...studios.values()].map((studio) => ({
+      ...studio,
+      connected: now - studio.lastSeenAt <= SESSION_TTL_MS,
+      selected: studio.studioId === selectedStudioId
+    })),
+    selectedStudioId
+  };
+}
+
+function handleSessionTool(tool: string, args: Record<string, unknown>): unknown | undefined {
+  if (tool === "list_studio_sessions") return getStudioSessions();
+  if (tool === "select_studio_session") {
+    const studioId = args.studioId;
+    if (typeof studioId !== "string" || !studios.has(studioId)) {
+      throw new Error("That Studio session is not connected. Run list_studio_sessions and choose an online session ID.");
+    }
+    const session = getStudioSessions().sessions.find((item) => item.studioId === studioId);
+    if (!session?.connected) throw new Error("That Studio session is offline.");
+    selectedStudioId = studioId;
+    return { selectedStudioId, selectedSession: { ...studios.get(studioId), selected: true } };
+  }
+  return undefined;
+}
 
 function authorized(req: IncomingMessage): boolean {
   const supplied = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
@@ -89,7 +125,9 @@ const server = createServer(async (req, res) => {
       return send(res, 200, {
         ok: true,
         protocolVersion: 1,
-        studioConnected: studio !== null,
+        studioConnected: getStudioSessions().sessions.length > 0,
+      studioSessions: getStudioSessions().sessions.length,
+      selectedStudioId,
         queuedRequests: pending.size,
         inFlightRequests: inFlight.size
       });
@@ -104,13 +142,27 @@ const server = createServer(async (req, res) => {
         return send(res, 429, { error: "Too many outstanding requests" });
       }
       const now = Date.now();
+      const id = randomUUID();
+      try {
+        const controlResult = handleSessionTool(body.tool, body.args);
+        if (controlResult !== undefined) {
+          const item: BridgeRequest = { id, protocolVersion: 1, tool: body.tool, args: body.args, createdAt: now, expiresAt: now + REQUEST_TTL_MS };
+          completed.set(id, { id, ok: true, result: controlResult });
+          return send(res, 202, item);
+        }
+      } catch (error) {
+        const item: BridgeRequest = { id, protocolVersion: 1, tool: body.tool, args: body.args, createdAt: now, expiresAt: now + REQUEST_TTL_MS };
+        completed.set(id, { id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
+        return send(res, 202, item);
+      }
       const item: BridgeRequest = {
-        id: randomUUID(),
+        id,
         protocolVersion: 1,
         tool: body.tool,
         args: body.args,
         createdAt: now,
-        expiresAt: now + REQUEST_TTL_MS
+        expiresAt: now + REQUEST_TTL_MS,
+        targetStudioId: typeof body.args.studioId === "string" ? body.args.studioId : selectedStudioId ?? undefined
       };
       pending.set(item.id, item);
       return send(res, 202, item);
@@ -129,7 +181,10 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/v1/plugin/next") {
-      const item = pending.values().next().value as BridgeRequest | undefined;
+      getStudioSessions();
+      const studioId = url.searchParams.get("studioId");
+      if (!studioId || !studios.has(studioId)) return send(res, 409, { error: "Studio session is not registered" });
+      const item = [...pending.values()].find((candidate) => !candidate.targetStudioId || candidate.targetStudioId === studioId);
       if (!item) return send(res, 204, {});
       pending.delete(item.id);
       inFlight.set(item.id, item);
@@ -141,14 +196,19 @@ const server = createServer(async (req, res) => {
       if (typeof body?.studioId !== "string" || body.studioId.length < 1 || body.studioId.length > 128) {
         return send(res, 400, { error: "Invalid Studio identity" });
       }
-      studio = {
+      const previous = studios.get(body.studioId);
+      const now = Date.now();
+      const studio: PluginIdentity = {
         studioId: body.studioId,
         placeId: Number.isSafeInteger(body.placeId) ? body.placeId : undefined,
         placeName: typeof body.placeName === "string" ? body.placeName.slice(0, 128) : undefined,
         jobId: typeof body.jobId === "string" ? body.jobId.slice(0, 128) : undefined,
-        connectedAt: Date.now()
+        connectedAt: previous?.connectedAt ?? now,
+        lastSeenAt: now
       };
-      return send(res, 200, { ok: true });
+      studios.set(body.studioId, studio);
+      if (!selectedStudioId) selectedStudioId = body.studioId;
+      return send(res, 200, { ok: true, selected: selectedStudioId === body.studioId });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/plugin/result") {
@@ -168,7 +228,8 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/v1/studio") {
-      return send(res, 200, { connected: studio !== null, studio });
+      const state = getStudioSessions();
+      return send(res, 200, { connected: state.sessions.length > 0, ...state });
     }
 
     return send(res, 404, { error: "Not found" });
@@ -286,7 +347,16 @@ async function runRemoteWorker(): Promise<void> {
       }
       if (job.expiresAt <= Date.now()) continue;
 
-      pending.set(job.id, job);
+      let controlResult: unknown;
+      try { controlResult = handleSessionTool(job.tool, job.args); }
+      catch (error) {
+        completed.set(job.id, { id: job.id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
+      }
+      if (controlResult !== undefined) completed.set(job.id, { id: job.id, ok: true, result: controlResult });
+      if (controlResult === undefined && !completed.has(job.id)) {
+        job.targetStudioId = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId ?? undefined;
+        pending.set(job.id, job);
+      }
       const requestStartedAt = Date.now();
       const trace = {
         requestId: job.id,
@@ -296,7 +366,8 @@ async function runRemoteWorker(): Promise<void> {
         studioDeviceId: DEVICE_ID
       };
       console.info("[RSB:TRACE]", JSON.stringify({ event: "relay_request_received", ...trace }));
-      console.log(`Relay request ${job.id} queued for Studio plugin: ${job.tool} ${JSON.stringify(trace.args)}`);
+      if (pending.has(job.id)) console.log(`Relay request ${job.id} queued for Studio session ${job.targetStudioId ?? "(unselected)"}: ${job.tool} ${JSON.stringify(trace.args)}`);
+      else console.log(`Relay session-control request ${job.id} handled by local agent: ${job.tool}.`);
 
       while (Date.now() < job.expiresAt) {
         const result = completed.get(job.id);
