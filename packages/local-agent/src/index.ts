@@ -1,5 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   isToolName,
   type BridgeRequest,
@@ -182,8 +185,9 @@ server.listen(PORT, HOST, () => {
 
 const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
 const DEVICE_ID = process.env.RSB_DEVICE_ID;
-const AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
-const remoteConfigCount = [RELAY_URL, DEVICE_ID, AGENT_TOKEN].filter(Boolean).length;
+let AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
+const PAIRING_CODE = process.env.RSB_PAIRING_CODE;
+const remoteConfigCount = [RELAY_URL, DEVICE_ID, AGENT_TOKEN || PAIRING_CODE].filter(Boolean).length;
 if (remoteConfigCount !== 0 && remoteConfigCount !== 3) {
   throw new Error("Remote mode requires RSB_RELAY_URL, RSB_DEVICE_ID, and RSB_AGENT_TOKEN together.");
 }
@@ -204,7 +208,40 @@ async function remoteAgentRequest(path: string, body?: unknown): Promise<Respons
 }
 
 async function runRemoteWorker(): Promise<void> {
-  if (!RELAY_URL || !DEVICE_ID || !AGENT_TOKEN) return;
+  if (!RELAY_URL || !DEVICE_ID) return;
+
+  const tokenDirectory = join(homedir(), ".roblox-studio-bridge");
+  const tokenFile = join(tokenDirectory, "agent-token");
+  if (!AGENT_TOKEN) {
+    try {
+      AGENT_TOKEN = (await readFile(tokenFile, "utf8")).trim();
+    } catch {
+      // First pairing: no local token file exists yet.
+    }
+  }
+  if (!AGENT_TOKEN && PAIRING_CODE) {
+    const paired = await fetch(new URL("/api/v1/pair", RELAY_URL), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: PAIRING_CODE, deviceId: DEVICE_ID }),
+      signal: AbortSignal.timeout(10_000)
+    });
+    if (!paired.ok) {
+      throw new Error(`Pairing failed: HTTP ${paired.status}. Check the one-time code and retry.`);
+    }
+    const payload = await paired.json() as { agentToken?: string };
+    if (!payload.agentToken || payload.agentToken.length < 32) {
+      throw new Error("Pairing response did not contain a valid agent token.");
+    }
+    AGENT_TOKEN = payload.agentToken;
+    await mkdir(tokenDirectory, { recursive: true });
+    await writeFile(tokenFile, AGENT_TOKEN, { encoding: "utf8", mode: 0o600 });
+    console.log(`Paired device ${DEVICE_ID}; token stored in ${tokenFile}.`);
+    console.log("Remove RSB_PAIRING_CODE from your environment; the saved token will be reused.");
+  }
+  if (!AGENT_TOKEN) {
+    throw new Error("Remote mode needs RSB_AGENT_TOKEN or RSB_PAIRING_CODE for first-time pairing.");
+  }
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
   while (true) {
     try {
