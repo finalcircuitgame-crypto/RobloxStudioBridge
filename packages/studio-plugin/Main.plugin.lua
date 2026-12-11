@@ -299,6 +299,37 @@ local function handle(requestData: any): any
         scriptObject.Source = args.source
         scriptObject.Parent = parent
         return { path = fullPath(scriptObject), className = scriptObject.ClassName, created = true }
+    elseif tool == "execute_luau" then
+        if args.confirm ~= true then
+            error("execute_luau requires confirm=true because code can modify the open place")
+        end
+        if type(args.code) ~= "string" or #args.code < 1 or #args.code > 50000 then
+            error("Code must be a non-empty string no larger than 50 KB")
+        end
+        if type(loadstring) ~= "function" then
+            error("Luau execution is unavailable in this Studio plugin environment (loadstring is not exposed).")
+        end
+        local compileOk, command, compileError = pcall(loadstring, args.code, "StudioLinkCommand")
+        if not compileOk or type(command) ~= "function" then
+            error("Luau compile failed: " .. tostring(compileError or command))
+        end
+        local runOk, result = pcall(command)
+        if not runOk then
+            error("Luau runtime error: " .. tostring(result))
+        end
+        local resultType = typeof(result)
+        local resultText
+        if result == nil then
+            resultText = "nil"
+        elseif resultType == "string" or resultType == "number" or resultType == "boolean" then
+            resultText = tostring(result)
+        else
+            local encodeOk, encoded = pcall(function()
+                return HttpService:JSONEncode(result)
+            end)
+            resultText = encodeOk and encoded or tostring(result)
+        end
+        return { executed = true, resultType = resultType, result = resultText }
     elseif tool == "output_get" then
         local limit = math.clamp(math.floor(tonumber(args.limit) or 50), 1, MAX_LOG_LINES)
         local output = {}
@@ -354,7 +385,7 @@ end)
 
 local function sendHello()
     return request("POST", "/v1/plugin/hello", {
-        studioId = tostring(game.PlaceId) .. ":" .. tostring(game.JobId),
+        studioId = studioId,
         placeId = game.PlaceId,
         placeName = game.Name,
         jobId = game.JobId
