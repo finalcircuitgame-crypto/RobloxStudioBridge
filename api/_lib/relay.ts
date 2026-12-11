@@ -69,7 +69,7 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
   const token = bearer(req);
   const allowedUserId = process.env.RSB_ALLOWED_USER_ID;
   if (!token) {
-    await logDiagnostic("WARN", "oauth", "oauth.missing_access_token", "MCP request arrived without an OAuth access token.", { method: req.method, path: req.url });
+    await logDiagnostic("WARN", "oauth", "oauth.missing_access_token", "MCP request arrived without an OAuth access token.", { method: req.method, path: req.url?.split("?")[0] });
     const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(new RegExp("/+$"), "");
     res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
     res.status(401).json({ error: "OAuth access token required" });
