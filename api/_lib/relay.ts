@@ -1,0 +1,54 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+
+let client: SupabaseClient | undefined;
+export function db(): SupabaseClient {
+  if (client) return client;
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("Relay database environment is not configured");
+  client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  return client;
+}
+export function bearer(req: VercelRequest): string {
+  const value = req.headers.authorization ?? "";
+  return value.startsWith("Bearer ") ? value.slice(7) : "";
+}
+export function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+export function secureEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+export function requireMcp(req: VercelRequest, res: VercelResponse): boolean {
+  const expected = process.env.RSB_MCP_TOKEN;
+  if (!expected || !secureEqual(bearer(req), expected)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return false;
+  }
+  return true;
+}
+export async function requireAgent(req: VercelRequest, res: VercelResponse): Promise<{ deviceId: string } | null> {
+  const token = bearer(req);
+  if (!token || token.length < 32) {
+    res.status(401).json({ error: "Unauthorized" });
+    return null;
+  }
+  const { data, error } = await db().from("bridge_devices").select("device_id")
+    .eq("token_hash", sha256(token)).eq("disabled", false).maybeSingle();
+  if (error || !data) {
+    res.status(401).json({ error: "Unauthorized" });
+    return null;
+  }
+  return { deviceId: data.device_id as string };
+}
+export function methodNotAllowed(res: VercelResponse, allowed: string[]): void {
+  res.setHeader("Allow", allowed.join(", "));
+  res.status(405).json({ error: "Method not allowed" });
+}
+export function newAgentToken(): string {
+  return randomBytes(32).toString("base64url");
+}
