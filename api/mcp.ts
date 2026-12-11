@@ -66,13 +66,7 @@ function registerTools(server: McpServer): void {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
-  if (!(await requireMcp(req, res))) {
-    if (res.statusCode === 401) {
-      const origin = process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app";
-      res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
-    }
-    return;
-  }
+  if (!(await requireMcp(req, res))) return;
   const allowedHosts = (process.env.RSB_MCP_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean);
   if (allowedHosts.length === 0) return res.status(503).json({ error: "Set RSB_MCP_ALLOWED_HOSTS to the public gateway hostname." });
   const server = new McpServer({ name: "roblox-studio-bridge", version: "0.3.0" });
