@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { isToolName, type BridgeRequest, type BridgeResult, type PluginIdentity } from "@rsb/protocol";
+import { isToolName, type BridgeRequest, type BridgeResult, type PluginIdentity } from "../../../shared/protocol/src/index.js";
 
 const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
