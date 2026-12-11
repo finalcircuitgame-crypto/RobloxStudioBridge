@@ -313,14 +313,22 @@ local function handle(requestData: any): any
         if mode ~= "Play" and mode ~= "Run" then
             error("testMode must be Play or Run")
         end
+        -- Pass a non-nil, serializable payload. Some Studio builds reject nil
+        -- here with "Argument 1 missing or nil", despite the API documenting
+        -- nil as an optional value.
+        local testArgs = {
+            bridge = "RobloxStudioBridge",
+            requestId = requestData.id
+        }
+
         -- These methods yield until the test session ends, so run them outside
         -- the request loop and report the launch immediately.
         task.spawn(function()
             local ok, err = pcall(function()
                 if mode == "Run" then
-                    StudioTestService:ExecuteRunModeAsync(nil)
+                    StudioTestService:ExecuteRunModeAsync(testArgs)
                 else
-                    StudioTestService:ExecutePlayModeAsync(nil)
+                    StudioTestService:ExecutePlayModeAsync(testArgs)
                 end
             end)
             if not ok then
