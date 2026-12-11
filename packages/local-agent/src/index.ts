@@ -197,7 +197,7 @@ if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function summarizeToolArgs(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+function summarizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
     if (/token|secret|password|authorization|cookie|credential|code/i.test(key)) {
@@ -291,7 +291,7 @@ async function runRemoteWorker(): Promise<void> {
       const trace = {
         requestId: job.id,
         tool: job.tool,
-        args: summarizeToolArgs(job.tool, job.args),
+        args: summarizeToolArgs(job.args),
         source: "MCP caller via Vercel relay",
         studioDeviceId: DEVICE_ID
       };
