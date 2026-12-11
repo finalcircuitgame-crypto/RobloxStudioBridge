@@ -87,7 +87,20 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
     return false;
   }
   try {
+    const authStartedAt = Date.now();
+    console.info("[RSB:OAuth]", JSON.stringify({
+      event: "access_token_validation_started",
+      method: req.method,
+      path: req.url?.split("?")[0],
+      tokenPresent: true
+    }));
     const { data, error } = await db().auth.getUser(token);
+    console.info("[RSB:OAuth]", JSON.stringify({
+      event: "access_token_validation_completed",
+      elapsedMs: Date.now() - authStartedAt,
+      userPresent: Boolean(data.user),
+      authError: Boolean(error)
+    }));
     if (error || !data.user || data.user.id !== allowedUserId) {
       await logDiagnostic("WARN", "oauth", "oauth.access_token_rejected", "OAuth access token was invalid or the account was not allowlisted.", {
         authError: error?.message ?? null,
