@@ -1,0 +1,10 @@
+{
+  "name": "RobloxStudioBridge",
+  "tree": {
+    "$className": "Folder",
+    "RobloxStudioBridge": {
+      "$className": "Script",
+      "$path": "Main.plugin.lua"
+    }
+  }
+}
