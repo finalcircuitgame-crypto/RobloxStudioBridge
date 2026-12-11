@@ -37,7 +37,13 @@ export async function logDiagnostic(
       details: safeDetails,
       user_id: userId ?? null
     });
-    if (error) console.error("[RobloxStudioBridge] Could not persist diagnostic:", error.message);
+    if (error) {
+      console.error("[RobloxStudioBridge] Could not persist diagnostic:", error.message);
+      return;
+    }
+    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const { error: cleanupError } = await db().from("bridge_diagnostics").delete().lt("created_at", cutoff);
+    if (cleanupError) console.error("[RobloxStudioBridge] Diagnostic retention cleanup failed:", cleanupError.message);
   } catch (error) {
     console.error("[RobloxStudioBridge] Diagnostic logger failed:", error instanceof Error ? error.message : "unknown error");
   }
