@@ -187,9 +187,12 @@ const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
 const DEVICE_ID = process.env.RSB_DEVICE_ID;
 let AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
 const PAIRING_CODE = process.env.RSB_PAIRING_CODE;
-const remoteConfigCount = [RELAY_URL, DEVICE_ID, AGENT_TOKEN || PAIRING_CODE].filter(Boolean).length;
-if (remoteConfigCount !== 0 && remoteConfigCount !== 3) {
-  throw new Error("Remote mode requires RSB_RELAY_URL, RSB_DEVICE_ID, and RSB_AGENT_TOKEN together.");
+const remoteConfigCount = [RELAY_URL, DEVICE_ID].filter(Boolean).length;
+if (remoteConfigCount !== 0 && remoteConfigCount !== 2) {
+  throw new Error("Remote mode requires RSB_RELAY_URL and RSB_DEVICE_ID together.");
+}
+if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
+  throw new Error("RSB_AGENT_TOKEN and RSB_PAIRING_CODE require RSB_RELAY_URL and RSB_DEVICE_ID.");
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
