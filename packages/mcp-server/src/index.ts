@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\\/+$/, "");
+const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
 const AGENT_URL = RELAY_URL ?? (process.env.RSB_AGENT_URL ?? "http://127.0.0.1:32145");
 const REMOTE = Boolean(RELAY_URL);
 const TOKEN = REMOTE ? process.env.RSB_MCP_TOKEN : process.env.RSB_TOKEN;
