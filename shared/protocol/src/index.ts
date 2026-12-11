@@ -1,0 +1,50 @@
+export const PROTOCOL_VERSION = 1;
+
+export const TOOL_NAMES = [
+  "get_studio_state",
+  "get_explorer_tree",
+  "script_read",
+  "script_edit",
+  "script_create",
+  "output_get",
+  "play_test"
+] as const;
+
+export type ToolName = typeof TOOL_NAMES[number];
+
+export interface BridgeRequest {
+  id: string;
+  protocolVersion: number;
+  tool: ToolName;
+  args: Record<string, unknown>;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface BridgeResult {
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+export interface PluginIdentity {
+  studioId: string;
+  placeId?: number;
+  placeName?: string;
+  jobId?: string;
+  connectedAt: number;
+}
+
+export function isToolName(value: unknown): value is ToolName {
+  return typeof value === "string" && (TOOL_NAMES as readonly string[]).includes(value);
+}
+
+export function isSafeScriptPath(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= 512
+    && !value.includes("\\")
+    && !value.split(".").some((part) => part === "" || part === "..")
+    && /^[A-Za-z0-9_ .%-]+(?:\.[A-Za-z0-9_ .%-]+)*$/.test(value);
+}
