@@ -127,6 +127,9 @@ function registerTools(server: McpServer, context: RequestContext): void {
     parentPath: z.string().min(1).max(512), name: z.string().min(1).max(100),
     className: z.enum(["Script", "LocalScript", "ModuleScript"]), source: z.string().max(200_000), confirm: z.literal(true)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_create", args, context), null, 2) }] }));
+  server.tool("execute_luau", "Execute Luau code in the selected Roblox Studio plugin context. This can modify the open place; inspect the code and require confirm=true. Returns the code result or an execution error.", {
+    code: z.string().min(1).max(50_000), confirm: z.literal(true)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("execute_luau", args, context), null, 2) }] }));
   server.tool("output_get", "Retrieve recent Roblox Studio Output messages.", {
     limit: z.number().int().min(1).max(200).default(50)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("output_get", args, context), null, 2) }] }));
