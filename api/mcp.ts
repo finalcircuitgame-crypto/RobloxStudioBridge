@@ -6,8 +6,6 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { db, logDiagnostic, readDiagnostics, requireMcp } from "./_lib/relay";
 
-export const config = { api: { bodyParser: false } };
-
 async function callStudioInternal(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
   if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
@@ -144,7 +142,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       stage = "transport_handle_request";
       trace("server_connect_completed");
       trace("transport_handle_request_started");
-      await transport.handleRequest(req, res);
+      await transport.handleRequest(req, res, req.body);
       stage = "transport_handle_request_completed";
       trace("transport_handle_request_completed");
     } finally {
