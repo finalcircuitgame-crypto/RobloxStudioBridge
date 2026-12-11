@@ -27,8 +27,8 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
   const token = bearer(req);
   const allowedUserId = process.env.RSB_ALLOWED_USER_ID;
   if (!token) {
-    const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/$/, "");
-    res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
+    const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/+$/, "");
+    res.setHeader("WWW-Authenticate", `Bearer resource_metadata=\"${origin}/api/mcp/oauth-protected-resource\"`);
     res.status(401).json({ error: "OAuth access token required" });
     return false;
   }
@@ -39,8 +39,8 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
   try {
     const { data, error } = await db().auth.getUser(token);
     if (error || !data.user || data.user.id !== allowedUserId) {
-      const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/$/, "");
-      res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
+      const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/+$/, "");
+      res.setHeader("WWW-Authenticate", `Bearer resource_metadata=\"${origin}/api/mcp/oauth-protected-resource\"`);
       res.status(401).json({ error: "Unauthorized" });
       return false;
     }
