@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present && npm run typecheck:relay",
+    "build:plugin": "rojo build packages/studio-plugin/plugin.project.json -o dist/RobloxStudioBridge.rbxm",
     "dev:agent": "npm --workspace @rsb/local-agent run dev",
     "dev:mcp": "npm --workspace @rsb/mcp-server run dev",
     "dev:relay": "vercel dev",
