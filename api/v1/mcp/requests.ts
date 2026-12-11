@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { db, methodNotAllowed, requireMcp } from "../../../_lib/relay";
+import { db, methodNotAllowed, requireMcp } from "../../_lib/relay";
 const TOOLS = new Set(["get_studio_state","get_explorer_tree","script_read","script_edit","script_create","output_get","play_test"]);
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
