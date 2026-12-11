@@ -23,13 +23,32 @@ export function secureEqual(a: string, b: string): boolean {
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(new Uint8Array(left), new Uint8Array(right));
 }
-export function requireMcp(req: VercelRequest, res: VercelResponse): boolean {
-  const expected = process.env.RSB_MCP_TOKEN;
-  if (!expected || !secureEqual(bearer(req), expected)) {
-    res.status(401).json({ error: "Unauthorized" });
+export async function requireMcp(req: VercelRequest, res: VercelResponse): Promise<boolean> {
+  const token = bearer(req);
+  const allowedUserId = process.env.RSB_ALLOWED_USER_ID;
+  if (!token) {
+    const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/$/, "");
+    res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
+    res.status(401).json({ error: "OAuth access token required" });
     return false;
   }
-  return true;
+  if (!allowedUserId) {
+    res.status(503).json({ error: "RSB_ALLOWED_USER_ID is not configured." });
+    return false;
+  }
+  try {
+    const { data, error } = await db().auth.getUser(token);
+    if (error || !data.user || data.user.id !== allowedUserId) {
+      const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(/\\/$/, "");
+      res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
+      res.status(401).json({ error: "Unauthorized" });
+      return false;
+    }
+    return true;
+  } catch {
+    res.status(503).json({ error: "Authentication service unavailable." });
+    return false;
+  }
 }
 export async function requireAgent(req: VercelRequest, res: VercelResponse): Promise<{ deviceId: string } | null> {
   const token = bearer(req);

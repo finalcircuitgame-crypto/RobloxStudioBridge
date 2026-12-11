@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Roblox Studio Bridge</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#10131a;color:#eef2f8}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(440px,100%);background:#1a202b;border:1px solid #303a4a;border-radius:18px;padding:30px;box-shadow:0 18px 60px #0005}h1{margin:0 0 8px;font-size:25px}p{color:#aab6c8;line-height:1.5}label{display:block;margin:18px 0 7px;color:#dce4ef}input{width:100%;padding:13px;border-radius:9px;border:1px solid #465268;background:#0f141d;color:white;font:inherit}button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:9px;background:#6d8cff;color:#081126;font-weight:700;font:inherit;cursor:pointer}button.secondary{background:#303b50;color:#eef2f8;margin-top:10px}#status{min-height:24px;color:#f5c978;font-size:14px}.small{font-size:13px}
+</style>
+</head>
+<body><main class="card">
+<h1 id="heading">Sign in</h1><p>Use your Roblox Studio Bridge account to authorize the ChatGPT connection.</p>
+<form id="form"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required><button id="submit" type="submit">Sign in</button></form>
+<button class="secondary" id="toggle" type="button">Create an account</button><p id="status" role="status"></p><p class="small">Your password is sent directly to Supabase Auth. Never share it in ChatGPT.</p>
+</main>
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const status=document.querySelector("#status"), form=document.querySelector("#form"), toggle=document.querySelector("#toggle"), heading=document.querySelector("#heading"), submit=document.querySelector("#submit");
+const params=new URLSearchParams(location.search);const authorizationId=params.get("authorization_id");
+let signup=false;
+const returnTo=()=>{const value=params.get("returnTo")||"/oauth/consent";return value.startsWith("/")&&!value.startsWith("//")?value:"/oauth/consent"};
+try{
+ const cfg=await fetch("/api/public-config").then(async r=>{if(!r.ok)throw new Error("The sign-in service is not configured yet.");return r.json()});
+ const supabase=createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
+ const target=()=>{const u=new URL(returnTo(),location.origin);if(authorizationId)u.searchParams.set("authorization_id",authorizationId);location.assign(u.toString())};
+ const current=await supabase.auth.getSession();if(current.data.session){target()}
+ toggle.addEventListener("click",()=>{signup=!signup;heading.textContent=signup?"Create account":"Sign in";submit.textContent=signup?"Create account":"Sign in";toggle.textContent=signup?"I already have an account":"Create an account";document.querySelector("#password").autocomplete=signup?"new-password":"current-password";status.textContent=""});
+ form.addEventListener("submit",async e=>{e.preventDefault();status.textContent=signup?"Creating account…":"Signing in…";submit.disabled=true;
+  const email=document.querySelector("#email").value.trim(),password=document.querySelector("#password").value;
+  const result=signup?await supabase.auth.signUp({email,password,options:{emailRedirectTo:location.origin+"/login"}}):await supabase.auth.signInWithPassword({email,password});
+  submit.disabled=false;
+  if(result.error){status.textContent=result.error.message;return}
+  if(signup&&!result.data.session){status.textContent="Check your email to confirm your account, then return here and sign in.";return}
+  target();
+ });
+}catch(e){status.textContent=e.message}
+</script></body></html>
