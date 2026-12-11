@@ -2,12 +2,19 @@
   "name": "roblox-studio-bridge",
   "private": true,
   "version": "0.1.0",
-  "description": "Independent MCP bridge for controlling an authenticated Roblox Studio plugin through a local agent.",
+  "description": "Independent MCP bridge for controlling an authenticated Roblox Studio plugin through a local agent and optional remote relay.",
   "workspaces": ["packages/*", "shared/*"],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "dev:agent": "npm --workspace @rsb/local-agent run dev",
-    "dev:mcp": "npm --workspace @rsb/mcp-server run dev"
+    "dev:mcp": "npm --workspace @rsb/mcp-server run dev",
+    "dev:relay": "vercel dev"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.57.4"
+  },
+  "devDependencies": {
+    "@vercel/node": "^5.3.21"
   },
   "engines": { "node": ">=20.11.0" }
 }
