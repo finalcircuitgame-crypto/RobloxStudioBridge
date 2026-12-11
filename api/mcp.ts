@@ -6,7 +6,29 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { db, logDiagnostic, readDiagnostics, requireMcp } from "./_lib/relay";
 
-async function callStudioInternal(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
+type RequestContext = { requestId: string; userAgent: string | null; origin: string | null; host: string | null; mcpMethod: string | null; clientName: string | null; clientVersion: string | null };
+
+function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (/token|secret|password|authorization|cookie|credential|code/i.test(key)) {
+      safe[key] = "[REDACTED]";
+    } else if (key === "source" && typeof value === "string") {
+      safe.source = { redacted: true, bytes: Buffer.byteLength(value, "utf8") };
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      safe[key] = summarizeArgs(value as Record<string, unknown>);
+    } else if (Array.isArray(value)) {
+      safe[key] = value.slice(0, 30).map((item) => typeof item === "string" && item.length > 500 ? item.slice(0, 500) + "…[truncated]" : item);
+    } else if (typeof value === "string" && value.length > 1000) {
+      safe[key] = value.slice(0, 1000) + "…[truncated]";
+    } else {
+      safe[key] = value;
+    }
+  }
+  return safe;
+}
+
+async function callStudioInternal(tool: string, args: Record<string, unknown>, context: RequestContext): Promise<unknown> {
   const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
   if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
   const id = randomUUID();
@@ -22,7 +44,16 @@ async function callStudioInternal(tool: string, args: Record<string, unknown> = 
     });
     throw new Error("Could not queue the Studio request.");
   }
-  await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", { tool, requestId: id });
+  const startedAt = Date.now();
+  const traceDetails = {
+    tool, requestId: id, gatewayRequestId: context.requestId,
+    clientName: context.clientName, clientVersion: context.clientVersion,
+    userAgent: context.userAgent, origin: context.origin, host: context.host,
+    mcpMethod: context.mcpMethod, model: "not exposed by MCP client",
+    args: summarizeArgs(args)
+  };
+  console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_queued", ...traceDetails }));
+  await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", traceDetails);
   const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
     await delay(750);
@@ -36,7 +67,9 @@ async function callStudioInternal(tool: string, args: Record<string, unknown> = 
         .eq("request_id", id).is("result_read_at", null);
       if (ackError) throw new Error("Could not acknowledge the Studio result.");
       if (data.status === "failed") throw new Error(data.error ?? "Studio operation failed.");
-      await logDiagnostic("INFO", "mcp", "mcp.studio_request_completed", "Roblox Studio returned a successful tool result.", { tool, requestId: id });
+      const completedDetails = { ...traceDetails, durationMs: Date.now() - startedAt, outcome: "success" };
+      console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_completed", ...completedDetails }));
+      await logDiagnostic("INFO", "mcp", "mcp.studio_request_completed", "Roblox Studio returned a successful tool result.", completedDetails);
       return data.result;
     }
     if (new Date(data.expires_at).getTime() <= Date.now()) throw new Error("Studio request expired. Check that the Windows agent and Studio plugin are running.");
@@ -44,18 +77,20 @@ async function callStudioInternal(tool: string, args: Record<string, unknown> = 
   throw new Error("Timed out waiting for Roblox Studio.");
 }
 
-async function callStudio(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {
+async function callStudio(tool: string, args: Record<string, unknown>, context: RequestContext): Promise<unknown> {
   try {
-    return await callStudioInternal(tool, args);
+    return await callStudioInternal(tool, args, context);
   } catch (error) {
     await logDiagnostic("ERROR", "mcp", "mcp.studio_request_failed", error instanceof Error ? error.message : "Unknown Studio request failure.", {
-      tool
+      tool, gatewayRequestId: context.requestId, clientName: context.clientName,
+      clientVersion: context.clientVersion, userAgent: context.userAgent,
+      args: summarizeArgs(args), outcome: "failure"
     });
     throw error;
   }
 }
 
-function registerTools(server: McpServer): void {
+function registerTools(server: McpServer, context: RequestContext): void {
   server.tool("get_diagnostics", "Read recent RobloxStudioBridge service diagnostics, including OAuth validation, relay, MCP, and connection failures. Secrets and credentials are redacted. This tool can only show events recorded by the gateway; Supabase-managed OAuth authorization-code exchange internals may not be available here.", {
     limit: z.number().int().min(1).max(100).default(50)
   }, async (args) => {
@@ -71,27 +106,27 @@ function registerTools(server: McpServer): void {
   });
 
   server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
-    content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state"), null, 2) }]
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state", {}, context), null, 2) }]
   }));
   server.tool("get_explorer_tree", "Read a bounded Explorer hierarchy snapshot. Does not modify the place.", {
     path: z.string().default("game"), maxDepth: z.number().int().min(1).max(8).default(4)
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_explorer_tree", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_explorer_tree", args, context), null, 2) }] }));
   server.tool("script_read", "Read the source of a Script, LocalScript, or ModuleScript by Explorer path.", {
     path: z.string().min(1).max(512)
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_read", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_read", args, context), null, 2) }] }));
   server.tool("script_edit", "Replace a script's complete source. Requires confirm=true because this changes the place.", {
     path: z.string().min(1).max(512), source: z.string().max(200_000), confirm: z.literal(true)
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_edit", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_edit", args, context), null, 2) }] }));
   server.tool("script_create", "Create a new script under an existing parent. Requires confirm=true.", {
     parentPath: z.string().min(1).max(512), name: z.string().min(1).max(100),
     className: z.enum(["Script", "LocalScript", "ModuleScript"]), source: z.string().max(200_000), confirm: z.literal(true)
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_create", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_create", args, context), null, 2) }] }));
   server.tool("output_get", "Retrieve recent Roblox Studio Output messages.", {
     limit: z.number().int().min(1).max(200).default(50)
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("output_get", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("output_get", args, context), null, 2) }] }));
   server.tool("play_test", "Start a Studio play test. Requires confirm=true.", {
     confirm: z.literal(true), testMode: z.enum(["Play", "Run"]).default("Play")
-  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("play_test", args), null, 2) }] }));
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("play_test", args, context), null, 2) }] }));
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -130,8 +165,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     stage = "server_setup";
+    const body = req.body && typeof req.body === "object" ? req.body as Record<string, any> : {};
+    const clientInfo = body.params?.clientInfo ?? body.params?.client_info ?? null;
+    const context: RequestContext = {
+      requestId,
+      userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+      origin: typeof req.headers.origin === "string" ? req.headers.origin : null,
+      host: typeof req.headers.host === "string" ? req.headers.host : null,
+      mcpMethod: typeof body.method === "string" ? body.method : null,
+      clientName: typeof clientInfo?.name === "string" ? clientInfo.name : null,
+      clientVersion: typeof clientInfo?.version === "string" ? clientInfo.version : null
+    };
+    console.info("[RSB:TRACE]", JSON.stringify({ event: "mcp_http_request", ...context, model: "not exposed by MCP client" }));
     const server = new McpServer({ name: "roblox-studio-bridge", version: "0.4.0" });
-    registerTools(server);
+    registerTools(server, context);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts
     });
