@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize · Roblox Studio Bridge</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#10131a;color:#eef2f8}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(520px,100%);background:#1a202b;border:1px solid #303a4a;border-radius:18px;padding:30px;box-shadow:0 18px 60px #0005}h1{margin:0 0 8px;font-size:25px}p,li{color:#b6c2d3;line-height:1.55}.client{font-weight:700;color:#fff}ul{padding-left:22px}button{padding:12px 18px;border:0;border-radius:9px;font:inherit;font-weight:700;cursor:pointer}.approve{background:#6d8cff;color:#081126}.deny{background:#303b50;color:#fff;margin-left:8px}#status{color:#f5c978;min-height:24px}
+</style></head>
+<body><main class="card"><h1>Authorize access</h1><p id="intro">Review the application requesting access to your Roblox Studio Bridge.</p><p class="client" id="client">Loading application details…</p><ul id="scopes"></ul><p>This allows the connected ChatGPT client to use your Roblox Studio Bridge tools. Changes to scripts and play tests still require explicit tool confirmation.</p><div><button class="approve" id="approve" disabled>Approve</button><button class="deny" id="deny" disabled>Deny</button></div><p id="status" role="status"></p></main>
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const status=document.querySelector("#status"),approve=document.querySelector("#approve"),deny=document.querySelector("#deny");
+const params=new URLSearchParams(location.search),authorizationId=params.get("authorization_id");
+const goLogin=()=>{const u=new URL("/login",location.origin);u.searchParams.set("returnTo","/oauth/consent");if(authorizationId)u.searchParams.set("authorization_id",authorizationId);location.replace(u.toString())};
+try{
+ if(!authorizationId)throw new Error("Missing authorization request. Return to ChatGPT and try connecting again.");
+ const cfg=await fetch("/api/public-config").then(async r=>{if(!r.ok)throw new Error("The sign-in service is not configured.");return r.json()});
+ const supabase=createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
+ const session=await supabase.auth.getSession();if(!session.data.session){goLogin();throw new Error("Redirecting to sign in…")}
+ const result=await supabase.auth.oauth.getAuthorizationDetails(authorizationId);if(result.error)throw result.error;
+ const details=result.data;
+ document.querySelector("#client").textContent=details.client?.name||details.client_name||"ChatGPT client";
+ const scopes=Array.isArray(details.scopes)?details.scopes:(details.scope||"").split(" ").filter(Boolean);
+ const list=document.querySelector("#scopes");for(const scope of scopes){const li=document.createElement("li");li.textContent=scope;list.append(li)}
+ approve.disabled=false;deny.disabled=false;
+ async function finish(action){approve.disabled=true;deny.disabled=true;status.textContent=action==="approve"?"Approving…":"Denying…";
+  const response=action==="approve"?await supabase.auth.oauth.approveAuthorization(authorizationId):await supabase.auth.oauth.denyAuthorization(authorizationId);
+  if(response.error){approve.disabled=false;deny.disabled=false;status.textContent=response.error.message;return}
+  const redirect=response.data?.redirect_url;if(redirect){location.assign(redirect);return}
+  status.textContent="Request processed. You can return to ChatGPT.";
+ }
+ approve.addEventListener("click",()=>finish("approve"));deny.addEventListener("click",()=>finish("deny"));
+}catch(e){status.textContent=e.message||"Could not load the authorization request."}
+</script></body></html>
