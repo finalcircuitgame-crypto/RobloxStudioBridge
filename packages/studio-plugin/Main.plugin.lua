@@ -385,7 +385,8 @@ end)
 task.spawn(function()
     while true do
         task.wait(POLL_INTERVAL)
-        if widget.Enabled and #token >= 32 then
+        -- Keep transport alive independently of the dock widget's visibility.
+        if #token >= 32 then
             if not connected then
                 local ok = sendHello()
                 connected = ok
@@ -420,5 +421,5 @@ task.spawn(function()
 end)
 
 if #token >= 32 then
-    setStatus("token saved; open panel to connect")
+    setStatus("token saved; connecting in background")
 end
