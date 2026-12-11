@@ -5,11 +5,11 @@ An independent bridge between Roblox Studio and MCP clients. This project does *
 ## Architecture
 
 ```text
-Remote MCP client
-   | HTTPS + MCP gateway token
+ChatGPT MCP client
+   | OAuth 2.1 access token (Supabase Auth)
    v
-Vercel API routes
-   | Supabase service-role key (server only)
+Vercel MCP gateway + OAuth protected-resource metadata
+   | server-only Supabase service-role key
    v
 Supabase Postgres durable queue
    ^
@@ -17,58 +17,54 @@ Supabase Postgres durable queue
 Windows local agent
    | authenticated loopback HTTP
    v
-Roblox Studio plugin (Luau)
-   |
-   v
-Roblox Studio APIs
+Roblox Studio plugin
 ```
 
 The Windows agent makes outbound requests to the relay. The local PC does not need an inbound public port. The Studio plugin only talks to the loopback agent.
 
-## Current implementation status
+## OAuth setup
 
-- [x] Independent TypeScript MCP server with seven allowlisted tools
-- [x] Local Node.js agent with bearer authentication, request expiry, bounded bodies, and loopback-only binding
-- [x] Shared protocol definitions
-- [x] Studio plugin with dockable panel and validated Studio operations
-- [x] Vercel API route foundation for pairing, agent queue polling, result submission, and MCP request/result polling
-- [x] Supabase migration for durable queue, one-time pairing codes, device token hashes, and atomic request claims
-- [x] Windows agent outbound relay worker and one-time pairing/token persistence
-- [x] MCP server remote relay transport
-- [ ] End-to-end build and live Studio integration tests
-- [ ] Live Vercel/Supabase deployment and production hardening
+The remote MCP endpoint is `https://roblox-studio-bridge.vercel.app/api/mcp`. ChatGPT discovers Supabase Auth from the endpoint's OAuth Protected Resource Metadata at `/api/mcp/oauth-protected-resource`.
 
-**Status: implementation committed, not yet verified end-to-end.** No Vercel or Supabase project has been created or deployed by this repository work.
+The web sign-in and consent pages are:
+- `/login` — Supabase email/password sign-in and account creation.
+- `/oauth/consent` — displays the OAuth client and requested scopes, then lets the user approve or deny.
 
-## Requirements
+### Required Vercel environment variables
 
-- Node.js 20.11+
-- npm 10+
-- Roblox Studio
-- A Vercel project and Supabase project only if you choose to enable remote mode
+Keep all secrets in Vercel environment variables; never commit them or paste them into ChatGPT.
 
-## Local-only setup
+- `SUPABASE_URL`: Supabase project URL.
+- `SUPABASE_SERVICE_ROLE_KEY`: service-role secret; server-side only.
+- `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`: public client key used by the browser sign-in/consent pages.
+- `RSB_ALLOWED_USER_ID`: the one Supabase Auth user UUID allowed to operate this Studio bridge.
+- `RSB_DEFAULT_DEVICE_ID`: paired device ID, e.g. `dev-pc`.
+- `RSB_MCP_ALLOWED_HOSTS`: public gateway hostname, e.g. `roblox-studio-bridge.vercel.app`.
+- `PUBLIC_GATEWAY_URL`: optional public origin; defaults to `https://roblox-studio-bridge.vercel.app`.
 
-1. Clone this repository and run `npm install`.
-2. Set `RSB_TOKEN` to a random secret of at least 32 characters for the plugin-to-agent connection.
-3. Start the local agent with `npm run dev:agent`.
-4. Install `packages/studio-plugin/Main.plugin.lua` as a local Studio plugin.
-5. Open the RobloxStudioBridge toolbar panel, paste the same `RSB_TOKEN`, and click **Save token and connect**.
-6. Configure the MCP server with the same `RSB_TOKEN` and `RSB_AGENT_URL=http://127.0.0.1:32145`.
+The browser key is designed to be public. The service-role key is not. The MCP gateway verifies every Supabase access token with Supabase Auth and then checks the authenticated user UUID against `RSB_ALLOWED_USER_ID`; other Supabase accounts cannot control the bridge.
 
-## Remote relay setup
+### Supabase Auth dashboard
 
-See [docs/REMOTE_RELAY.md](docs/REMOTE_RELAY.md). Remote mode uses Vercel as the HTTPS gateway and Supabase Postgres as durable storage. The remote MCP endpoint is `/api/mcp` (Streamable HTTP). You must create and configure those cloud projects yourself; no cloud resources are created automatically.
+1. Enable the email provider under Authentication > Sign In / Providers.
+2. Keep the OAuth Server enabled.
+3. Set the Site URL to `https://roblox-studio-bridge.vercel.app`.
+4. Set Authorization Path to `/oauth/consent`.
+5. Enable Dynamic OAuth Apps so ChatGPT can register its OAuth client.
+6. Ensure the project uses an asymmetric JWT signing key (ES256 or RS256) for OAuth/OIDC compatibility.
+7. Add the Vercel deployment URL to the allowed redirect URLs if your Auth settings require it.
 
-At a high level:
+Create your account at `/login`, then copy your user UUID from Supabase Authentication > Users into Vercel as `RSB_ALLOWED_USER_ID`. Do not send your password, access token, or service-role key to anyone. Redeploy after changing environment variables.
 
-1. Apply the SQL migration in `supabase/migrations`.
-2. Configure the Vercel environment variables from the remote setup guide.
-3. Mint a one-time pairing code in Supabase SQL editor.
-4. Start the Windows agent with `RSB_RELAY_URL`, `RSB_DEVICE_ID`, and `RSB_PAIRING_CODE`. It pairs once and saves the returned device token under the current user's home directory in `.roblox-studio-bridge/agent-token`.
-5. Configure the MCP server with `RSB_RELAY_URL` and `RSB_MCP_TOKEN`.
+Email confirmation may be required depending on your Supabase Auth settings. If so, confirm the email, then sign in.
 
-The raw agent token is never embedded in the Studio plugin or committed to Git. The Supabase service-role key stays in Vercel environment variables.
+## Relay setup
+
+- `RSB_MCP_TOKEN` is no longer the ChatGPT authentication method; use Supabase OAuth.
+- The Windows agent's per-device token and the Studio plugin's `RSB_TOKEN` remain separate and unchanged.
+- Keep the local agent bound to `127.0.0.1`; never port-forward it or expose it publicly.
+- Pairing codes are single-use and expire. Device tokens are random, device-specific, and stored hashed in Supabase.
+- The Supabase service-role secret stays server-side.
 
 ## Implemented MCP tools
 
@@ -82,17 +78,10 @@ The raw agent token is never embedded in the Studio plugin or committed to Git. 
 | `output_get` | Reads up to 200 Output messages captured since the plugin loaded |
 | `play_test` | Starts Play or Run mode; requires `confirm: true` |
 
-## Security
+## Security notes
 
-- Keep the local agent bound to `127.0.0.1`. Never port-forward it or expose it publicly.
-- Use separate random secrets for local plugin access and the remote MCP gateway.
-- Pairing codes are single-use and expire.
-- Device tokens are random and stored hashed in Supabase; the local agent stores its token in the user's home directory.
-- The Supabase service-role secret is server-only and must never be exposed to the Studio plugin or MCP client.
-- Relay tables have RLS enabled and direct anon/authenticated access revoked.
+- OAuth authentication is not a replacement for the device token or plugin token; each hop keeps its own authentication.
+- The allowlisted Supabase user UUID is checked on every MCP request.
+- OAuth consent is explicit. Review the client name and requested scopes before approving.
 - Mutating Studio tools require `confirm: true` and are independently validated by the plugin.
 - Arbitrary shell execution and unrestricted arbitrary Luau execution are not part of the tool surface.
-
-## Verification status
-
-The repository changes have been committed, but no local npm build, SQL migration, Vercel deployment, or live Roblox Studio test has been run in this session. Treat this as an implementation candidate until those checks pass.
