@@ -10,7 +10,6 @@ local StudioTestService = game:GetService("StudioTestService")
 local Selection = game:GetService("Selection")
 local Stats = game:GetService("Stats")
 local Workspace = game:GetService("Workspace")
-local StudioCaptureService = game:GetService("StudioCaptureService")
 
 local BASE_URL = "http://127.0.0.1:32145"
 local POLL_INTERVAL = 0.6
@@ -646,36 +645,17 @@ local function handle(requestData: any): any
         if not ok then error("StudioTestService could not stop this test from the plugin context: " .. tostring(err)) end
         return { stopped = true, message = "Stop request sent to StudioTestService." }
     elseif tool == "capture_screenshot" then
-        local permissionOk, permitted = pcall(function() return StudioCaptureService:RequestScreenshotPermissionAsync() end)
-        if not permissionOk then error("Screenshot permission request failed: " .. tostring(permitted)) end
-        if not permitted then error("Screenshot permission was not granted.") end
-        if not StudioCaptureService:CanCaptureScreenshot() then error("Studio cannot capture the viewport right now.") end
-        local capture = StudioCaptureService:CaptureScreenshot({
-            Format = Enum.StudioCaptureScreenshotFormat.PNG,
-            UICaptureMode = Enum.UICaptureMode.All
-        })
-        local deadline = os.clock() + 15
-        while capture.BufferStatus == Enum.StudioCaptureBufferStatus.NotStarted or capture.BufferStatus == Enum.StudioCaptureBufferStatus.Pending do
-            if os.clock() >= deadline then error("Screenshot capture timed out.") end
-            task.wait(0.1)
+        -- StudioCaptureService currently reports "Feature not supported yet"
+        -- in some Studio builds. Capture the Studio window through the local
+        -- authenticated agent instead; this works independently of that API.
+        local screenshotOk, screenshot = request("POST", "/v1/plugin/capture-screenshot", {})
+        if not screenshotOk then
+            error("Host screenshot capture failed: " .. tostring(screenshot))
         end
-        if capture.BufferStatus ~= Enum.StudioCaptureBufferStatus.Ready then
-            error("Screenshot capture failed: " .. table.concat(capture:GetErrors(), "; "))
+        if type(screenshot) ~= "table" or screenshot.mimeType ~= "image/png" or type(screenshot.data) ~= "string" then
+            error("Local agent returned an invalid screenshot payload.")
         end
-        local width, height = capture.Resolution.X, capture.Resolution.Y
-        local scale = math.min(1, 1280 / width, 720 / height)
-        if scale < 1 then
-            capture = capture:ScaleAsync(Enum.ResamplerMode.Default, Vector2.new(math.floor(width * scale), math.floor(height * scale)))
-            width, height = capture.Resolution.X, capture.Resolution.Y
-        end
-        local pngBytes = buffer.tostring(capture:GetBuffer())
-        return {
-            mimeType = "image/png",
-            data = encodeBase64(pngBytes),
-            width = width,
-            height = height,
-            format = "PNG"
-        }
+        return screenshot
     elseif tool == "get_test_status" then
         return { editModeActive = StudioTestService.EditModeActive, isRunning = RunService:IsRunning(), isStudio = RunService:IsStudio() }
     elseif tool == "get_performance_stats" then

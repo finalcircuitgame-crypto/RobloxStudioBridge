@@ -43,6 +43,46 @@ async function getStudioWindowTitle(): Promise<string> {
   if (!title) throw new Error("Could not find an open Roblox Studio window.");
   return title;
 }
+async function captureStudioScreenshot(): Promise<unknown> {
+  const ffmpeg = process.env.ROBLOX_STUDIO_FFMPEG || "ffmpeg";
+  const title = await getStudioWindowTitle();
+  const args = [
+    "-hide_banner", "-loglevel", "error",
+    "-f", "gdigrab", "-framerate", "1", "-draw_mouse", "1",
+    "-i", `title=${title}`,
+    "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"
+  ];
+  const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const stdout: Buffer[] = [];
+  let stderr = "";
+  child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+  child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("FFmpeg screenshot capture timed out after 12 seconds."));
+    }, 12000);
+    child.once("error", error => { clearTimeout(timer); reject(error); });
+    child.once("close", code => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new Error(`FFmpeg screenshot failed (${code}): ${stderr}`));
+      else resolve();
+    });
+  });
+  const png = Buffer.concat(stdout);
+  if (png.length < 24 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+    throw new Error("FFmpeg did not return a valid PNG image.");
+  }
+  return {
+    mimeType: "image/png",
+    data: png.toString("base64"),
+    width: png.readUInt32BE(16),
+    height: png.readUInt32BE(20),
+    format: "PNG",
+    captureMethod: "Windows FFmpeg gdigrab"
+  };
+}
+
 async function startVideoRecording(): Promise<unknown> {
   if (recordingProcess && recordingProcess.exitCode === null) throw new Error("A Studio recording is already running.");
   const ffmpeg = process.env.ROBLOX_STUDIO_FFMPEG || "ffmpeg";
@@ -198,6 +238,11 @@ const server = createServer(async (req, res) => {
         queuedRequests: pending.size,
         inFlightRequests: inFlight.size
       });
+    }
+
+    if (req.method === "POST" && url.pathname === "/v1/plugin/capture-screenshot") {
+      const result = await captureStudioScreenshot();
+      return send(res, 200, result);
     }
 
     if (req.method === "POST" && url.pathname === "/v1/mcp/control") {
