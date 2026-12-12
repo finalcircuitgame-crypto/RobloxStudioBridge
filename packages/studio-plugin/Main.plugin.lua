@@ -648,7 +648,9 @@ local function handle(requestData: any): any
         -- StudioCaptureService currently reports "Feature not supported yet"
         -- in some Studio builds. Capture the Studio window through the local
         -- authenticated agent instead; this works independently of that API.
-        local screenshotOk, screenshot = request("POST", "/v1/plugin/capture-screenshot", {})
+        local screenshotOk, screenshot = request("POST", "/v1/plugin/capture-screenshot", {
+            studioId = studioId
+        })
         if not screenshotOk then
             error("Host screenshot capture failed: " .. tostring(screenshot))
         end

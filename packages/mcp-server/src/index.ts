@@ -146,8 +146,10 @@ server.tool("stop_test", "Stop the active Roblox Studio Play/Run test using Stud
   const value = await response.json() as { result: unknown };
   return { content: [{ type: "text", text: JSON.stringify(value.result, null, 2) }] };
 });
-server.tool("capture_screenshot", "Capture the active Roblox Studio viewport as a PNG. The plugin may prompt for screenshot permission.", {}, async () => {
-  const value = await callStudio("capture_screenshot") as { data?: string; mimeType?: string; width?: number; height?: number };
+server.tool("capture_screenshot", "Capture a PNG from a specific connected Roblox Studio window. Pass studioId from list_studio_sessions; defaults to the selected Studio session.", {
+  studioId: z.string().min(1).max(128).optional()
+}, async (args) => {
+  const value = await callStudio("capture_screenshot", args) as { data?: string; mimeType?: string; width?: number; height?: number };
   if (!value?.data || value.mimeType !== "image/png") throw new Error("Studio did not return a PNG screenshot.");
   return {
     content: [

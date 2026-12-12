@@ -158,8 +158,10 @@ function registerTools(server: McpServer, context: RequestContext): void {
   server.tool("stop_test", "Request that the active Studio test session stop. Requires confirm=true.", {
     confirm: z.literal(true)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("stop_test", args, context), null, 2) }] }));
-  server.tool("capture_screenshot", "Capture the active Roblox Studio viewport as a PNG. The plugin may prompt for screenshot permission.", {}, async () => {
-    const value = await callStudio("capture_screenshot", {}, context) as { data?: string; mimeType?: string; width?: number; height?: number };
+  server.tool("capture_screenshot", "Capture a PNG from a specific connected Roblox Studio window. Pass studioId from list_studio_sessions; defaults to the selected Studio session.", {
+    studioId: z.string().min(1).max(128).optional()
+  }, async (args) => {
+    const value = await callStudio("capture_screenshot", args, context) as { data?: string; mimeType?: string; width?: number; height?: number };
     if (!value?.data || value.mimeType !== "image/png") throw new Error("Studio did not return a PNG screenshot.");
     return { content: [
       { type: "image", data: value.data, mimeType: "image/png" },
