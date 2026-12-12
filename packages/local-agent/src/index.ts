@@ -182,7 +182,11 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/v1/plugin/next") {
       getStudioSessions();
-      const studioId = url.searchParams.get("studioId");
+      // Backward compatibility: older installed plugins poll without a studioId.
+      // Route those requests to the selected live session; upgraded plugins send
+      // their unique runtime ID to keep multiple Studio windows isolated.
+      const requestedStudioId = url.searchParams.get("studioId");
+      const studioId = requestedStudioId ?? selectedStudioId;
       if (!studioId || !studios.has(studioId)) return send(res, 409, { error: "Studio session is not registered" });
       const item = [...pending.values()].find((candidate) => !candidate.targetStudioId || candidate.targetStudioId === studioId);
       if (!item) return send(res, 204, {});
@@ -289,6 +293,67 @@ async function remoteAgentRequest(path: string, body?: unknown): Promise<Respons
   });
 }
 
+const activeRemoteJobs = new Set<string>();
+const MAX_CONCURRENT_REMOTE_JOBS = 24;
+
+async function processRemoteJob(job: BridgeRequest): Promise<void> {
+  if (job.expiresAt <= Date.now()) return;
+  let controlResult: unknown;
+  try { controlResult = handleSessionTool(job.tool, job.args); }
+  catch (error) {
+    completed.set(job.id, { id: job.id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
+  }
+  if (controlResult !== undefined) completed.set(job.id, { id: job.id, ok: true, result: controlResult });
+  if (controlResult === undefined && !completed.has(job.id)) {
+    job.targetStudioId = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId ?? undefined;
+    pending.set(job.id, job);
+  }
+
+  const requestStartedAt = Date.now();
+  const trace = {
+    requestId: job.id,
+    tool: job.tool,
+    args: summarizeToolArgs(job.args),
+    source: "MCP caller via Vercel relay",
+    studioDeviceId: DEVICE_ID
+  };
+  console.info("[RSB:TRACE]", JSON.stringify({ event: "relay_request_received", ...trace }));
+  if (pending.has(job.id)) console.log(`Relay request ${job.id} queued for Studio session ${job.targetStudioId ?? "(unselected)"}: ${job.tool} ${JSON.stringify(trace.args)}`);
+  else console.log(`Relay session-control request ${job.id} handled by local agent: ${job.tool}.`);
+
+  try {
+    while (Date.now() < job.expiresAt) {
+      const result = completed.get(job.id);
+      if (result) {
+        const posted = await remoteAgentRequest("/api/v1/agent/result", result);
+        if (posted.ok) {
+          const durationMs = Date.now() - requestStartedAt;
+          console.info("[RSB:TRACE]", JSON.stringify({
+            event: "relay_request_completed", ...trace, durationMs,
+            outcome: result.ok ? "success" : "failure",
+            error: result.ok ? undefined : result.error
+          }));
+          console.log(`Relay request ${job.id} completed: ${job.tool} (${durationMs}ms, ${result.ok ? "success" : "failure"}).`);
+          return;
+        }
+        console.error(`Could not return relay result: HTTP ${posted.status}; retrying.`);
+      } else if (!pending.has(job.id) && !inFlight.has(job.id)) {
+        // The plugin did not claim the request before its lease expired.
+        return;
+      }
+      await wait(250);
+    }
+    console.error(`Relay request ${job.id} expired before Studio returned a result.`);
+  } catch (error) {
+    console.error(`Relay job ${job.id} failed:`, error instanceof Error ? error.message : error);
+  } finally {
+    pending.delete(job.id);
+    inFlight.delete(job.id);
+    completed.delete(job.id);
+    activeRemoteJobs.delete(job.id);
+  }
+}
+
 async function runRemoteWorker(): Promise<void> {
   if (!RELAY_URL || !DEVICE_ID) return;
 
@@ -327,14 +392,18 @@ async function runRemoteWorker(): Promise<void> {
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
   while (true) {
     try {
+      if (activeRemoteJobs.size >= MAX_CONCURRENT_REMOTE_JOBS) {
+        await wait(100);
+        continue;
+      }
       const response = await remoteAgentRequest("/api/v1/agent/next");
       if (response.status === 204) {
-        await wait(900);
+        await wait(300);
         continue;
       }
       if (!response.ok) {
         console.error(`Relay poll failed: HTTP ${response.status}`);
-        await wait(2_000);
+        await wait(1_000);
         continue;
       }
 
@@ -342,70 +411,21 @@ async function runRemoteWorker(): Promise<void> {
       if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
           typeof job.args !== "object" || job.args === null) {
         console.error("Relay returned a malformed job; ignoring it.");
-        await wait(1_000);
+        await wait(500);
         continue;
       }
       if (job.expiresAt <= Date.now()) continue;
+      if (activeRemoteJobs.has(job.id)) continue;
 
-      let controlResult: unknown;
-      try { controlResult = handleSessionTool(job.tool, job.args); }
-      catch (error) {
-        completed.set(job.id, { id: job.id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
-      }
-      if (controlResult !== undefined) completed.set(job.id, { id: job.id, ok: true, result: controlResult });
-      if (controlResult === undefined && !completed.has(job.id)) {
-        job.targetStudioId = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId ?? undefined;
-        pending.set(job.id, job);
-      }
-      const requestStartedAt = Date.now();
-      const trace = {
-        requestId: job.id,
-        tool: job.tool,
-        args: summarizeToolArgs(job.args),
-        source: "MCP caller via Vercel relay",
-        studioDeviceId: DEVICE_ID
-      };
-      console.info("[RSB:TRACE]", JSON.stringify({ event: "relay_request_received", ...trace }));
-      if (pending.has(job.id)) console.log(`Relay request ${job.id} queued for Studio session ${job.targetStudioId ?? "(unselected)"}: ${job.tool} ${JSON.stringify(trace.args)}`);
-      else console.log(`Relay session-control request ${job.id} handled by local agent: ${job.tool}.`);
-
-      while (Date.now() < job.expiresAt) {
-        const result = completed.get(job.id);
-        if (result) {
-          const posted = await remoteAgentRequest("/api/v1/agent/result", result);
-          if (posted.ok) {
-            completed.delete(job.id);
-            const durationMs = Date.now() - requestStartedAt;
-            console.info("[RSB:TRACE]", JSON.stringify({
-              event: "relay_request_completed", ...trace, durationMs,
-              outcome: result.ok ? "success" : "failure",
-              error: result.ok ? undefined : result.error
-            }));
-            console.log(`Relay request ${job.id} completed: ${job.tool} (${durationMs}ms, ${result.ok ? "success" : "failure"}).`);
-          } else {
-            console.error(`Could not return relay result: HTTP ${posted.status}; retrying.`);
-            await wait(1_000);
-            continue;
-          }
-          break;
-        }
-        if (!pending.has(job.id) && !inFlight.has(job.id)) {
-          // The plugin never claimed the request; allow its relay lease to expire.
-          break;
-        }
-        await wait(250);
-      }
-
-      pending.delete(job.id);
-      inFlight.delete(job.id);
-      completed.delete(job.id);
+      activeRemoteJobs.add(job.id);
+      void processRemoteJob(job);
+      // Keep polling while the Studio plugin works through its local queue.
     } catch (error) {
       console.error("Remote relay worker error:", error instanceof Error ? error.message : error);
-      await wait(2_000);
+      await wait(1_000);
     }
   }
 }
-
 if (RELAY_URL) {
   void runRemoteWorker();
 }
