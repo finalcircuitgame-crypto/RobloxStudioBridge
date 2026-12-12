@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { db, methodNotAllowed, requireMcp } from "../../_lib/relay";
-const TOOLS = new Set(["get_studio_state","get_explorer_tree","script_read","script_edit","script_create","output_get","play_test"]);
+const TOOLS = new Set(["get_studio_state","get_explorer_tree","script_read","script_edit","script_create","output_get","play_test","get_selection","get_properties","set_properties","create_instance","delete_instance","search_instances","search_scripts","stop_test","capture_screenshot","get_performance_stats"]);
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") return methodNotAllowed(res, ["POST"]);
