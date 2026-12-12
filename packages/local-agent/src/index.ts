@@ -73,13 +73,29 @@ async function captureStudioScreenshot(): Promise<unknown> {
   if (png.length < 24 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
     throw new Error("FFmpeg did not return a valid PNG image.");
   }
+
+  // Resolve the actual Windows Desktop path (including OneDrive redirection),
+  // then keep captures together in a dedicated folder on the Desktop.
+  const { stdout: desktopOutput } = await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+    { timeout: 5000, windowsHide: true }
+  );
+  const desktop = desktopOutput.trim() || join(homedir(), "Desktop");
+  const screenshotDirectory = join(desktop, "RobloxStudioScreenshots");
+  await mkdir(screenshotDirectory, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const outputPath = join(screenshotDirectory, `RobloxStudio-${stamp}.png`);
+  await writeFile(outputPath, png);
+
   return {
     mimeType: "image/png",
     data: png.toString("base64"),
     width: png.readUInt32BE(16),
     height: png.readUInt32BE(20),
     format: "PNG",
-    captureMethod: "Windows FFmpeg gdigrab"
+    captureMethod: "Windows FFmpeg gdigrab",
+    savedPath: outputPath
   };
 }
 
