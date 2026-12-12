@@ -580,7 +580,7 @@ end
 local function updateSessionDetails(health: any)
     local count = tonumber(health and health.studioSessions) or 0
     if count > 0 then
-        sessionLabel.Text = string.format("%s  ·  %d session(s)", game.Name, count)
+        sessionLabel.Text = string.format("%s  ·  Place %d  ·  %d session(s)  ·  %s", game.Name, game.PlaceId, count, string.sub(studioId, 1, 8))
         setStatus("STUDIO SESSION ONLINE", true, "Agent heartbeat and Studio registration are both healthy.")
     else
         sessionLabel.Text = "Session not registered with the local agent."
@@ -631,7 +631,6 @@ end)
 -- no longer starve the session lease and make this Studio window disappear.
 task.spawn(function()
     while true do
-        task.wait(HEARTBEAT_INTERVAL)
         if #token >= 32 then
             local wasConnected = connected
             local ok, result = sendHello()
@@ -646,6 +645,7 @@ task.spawn(function()
                 addDiagnostic("Heartbeat failed: " .. tostring(result))
             end
         end
+        task.wait(HEARTBEAT_INTERVAL)
     end
 end)
 
