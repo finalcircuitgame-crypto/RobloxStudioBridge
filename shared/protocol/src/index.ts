@@ -20,7 +20,10 @@ export const TOOL_NAMES = [
   "search_scripts",
   "stop_test",
   "capture_screenshot",
-  "get_performance_stats"
+  "get_performance_stats",
+  "get_test_status",
+  "start_video_recording",
+  "stop_video_recording"
 ] as const;
 
 export type ToolName = typeof TOOL_NAMES[number];

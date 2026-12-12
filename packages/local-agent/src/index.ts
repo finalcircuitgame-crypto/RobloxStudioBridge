@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -30,6 +32,71 @@ const completed = new Map<string, BridgeResult>();
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
 const SESSION_TTL_MS = 15_000;
+const execFileAsync = promisify(execFile);
+let recordingProcess: ReturnType<typeof spawn> | null = null;
+let recordingPath: string | null = null;
+let recordingStartedAt: number | null = null;
+async function getStudioWindowTitle(): Promise<string> {
+  const script = "$p = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1; if ($p) { $p.MainWindowTitle }";
+  const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 5000, windowsHide: true });
+  const title = stdout.trim();
+  if (!title) throw new Error("Could not find an open Roblox Studio window.");
+  return title;
+}
+async function startVideoRecording(): Promise<unknown> {
+  if (recordingProcess && recordingProcess.exitCode === null) throw new Error("A Studio recording is already running.");
+  const ffmpeg = process.env.ROBLOX_STUDIO_FFMPEG || "ffmpeg";
+  const title = await getStudioWindowTitle();
+  const directory = join(homedir(), "Videos", "RobloxStudioBridge");
+  await mkdir(directory, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const output = join(directory, `Studio-${stamp}.mp4`);
+  const child = spawn(ffmpeg, ["-hide_banner", "-loglevel", "warning", "-y", "-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", `title=${title}`, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", output], { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, 1200);
+    child.once("error", error => { clearTimeout(timer); reject(error); });
+    child.once("exit", code => { clearTimeout(timer); if (code !== null && code !== 0) reject(new Error(`FFmpeg startup failed (${code}): ${stderr}`)); });
+  });
+  if (child.exitCode !== null) throw new Error(`FFmpeg did not remain running: ${stderr}`);
+  recordingProcess = child; recordingPath = output; recordingStartedAt = Date.now();
+  child.once("exit", () => { if (recordingProcess === child) recordingProcess = null; });
+  return { started: true, outputPath: output, windowTitle: title, fps: 30 };
+}
+async function stopVideoRecording(): Promise<unknown> {
+  const child = recordingProcess;
+  if (!child || child.exitCode !== null) throw new Error("No Studio recording is currently running.");
+  const output = recordingPath;
+  const durationSeconds = recordingStartedAt ? (Date.now() - recordingStartedAt) / 1000 : 0;
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => { child.kill(); reject(new Error("FFmpeg did not finalize after the stop command.")); }, 10000);
+    child.once("exit", () => { clearTimeout(timeout); resolve(); });
+    child.stdin?.write("q\n");
+  });
+  recordingProcess = null; recordingPath = null; recordingStartedAt = null;
+  return { stopped: true, outputPath: output, durationSeconds: Math.round(durationSeconds * 10) / 10 };
+}
+async function stopStudioTest(): Promise<unknown> {
+  const script = `
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace RSB { public class Native { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); } }'
+$p = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $p) { throw 'Roblox Studio window not found.' }
+[RSB.Native]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+[RSB.Native]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+Start-Sleep -Milliseconds 250
+(New-Object -ComObject WScript.Shell).SendKeys('+{F5}')
+'Stop shortcut sent to Roblox Studio.'
+`;
+  const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 8000, windowsHide: true });
+  return { stopRequested: true, method: "Studio Shift+F5 shortcut", message: stdout.trim() };
+}
+async function runHostControl(tool: string): Promise<unknown> {
+  if (tool === "start_video_recording") return startVideoRecording();
+  if (tool === "stop_video_recording") return stopVideoRecording();
+  if (tool === "stop_test") return stopStudioTest();
+  throw new Error("Unsupported host control tool.");
+}
 
 function getStudioSessions() {
   const now = Date.now();
@@ -133,6 +200,12 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/mcp/control") {
+      const body = await readJson(req);
+      if (!["start_video_recording", "stop_video_recording", "stop_test"].includes(body?.tool)) return send(res, 400, { error: "Unsupported host control tool" });
+      const result = await runHostControl(body.tool);
+      return send(res, 200, { ok: true, result });
+    }
     if (req.method === "POST" && url.pathname === "/v1/mcp/requests") {
       const body = await readJson(req);
       if (!isToolName(body?.tool) || typeof body.args !== "object" || body.args === null || Array.isArray(body.args)) {
@@ -313,7 +386,10 @@ const MAX_CONCURRENT_REMOTE_JOBS = 24;
 async function processRemoteJob(job: BridgeRequest): Promise<void> {
   if (job.expiresAt <= Date.now()) return;
   let controlResult: unknown;
-  try { controlResult = handleSessionTool(job.tool, job.args); }
+  try {
+    if (["start_video_recording", "stop_video_recording", "stop_test"].includes(job.tool)) controlResult = await runHostControl(job.tool);
+    else controlResult = handleSessionTool(job.tool, job.args);
+  }
   catch (error) {
     completed.set(job.id, { id: job.id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
   }

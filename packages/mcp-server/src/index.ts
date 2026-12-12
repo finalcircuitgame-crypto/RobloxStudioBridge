@@ -136,11 +136,16 @@ server.tool("search_scripts", "Search Script, LocalScript, and ModuleScript sour
 }, async (args) => ({
   content: [{ type: "text", text: JSON.stringify(await callStudio("search_scripts", args), null, 2) }]
 }));
-server.tool("stop_test", "Request that the active Studio test session stop. Requires confirm=true.", {
-  confirm: z.literal(true)
-}, async (args) => ({
-  content: [{ type: "text", text: JSON.stringify(await callStudio("stop_test", args), null, 2) }]
-}));
+server.tool("stop_test", "Stop the active Roblox Studio Play/Run test using Studio's Shift+F5 shortcut on the Windows host.", {}, async () => {
+  if (REMOTE) {
+    const value = await callStudio("stop_test");
+    return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+  }
+  const response = await request("/v1/mcp/control", { method: "POST", body: JSON.stringify({ tool: "stop_test", args: {} }) });
+  if (!response.ok) throw new Error(`Stop test failed: HTTP ${response.status}`);
+  const value = await response.json() as { result: unknown };
+  return { content: [{ type: "text", text: JSON.stringify(value.result, null, 2) }] };
+});
 server.tool("capture_screenshot", "Capture the active Roblox Studio viewport as a PNG. The plugin may prompt for screenshot permission.", {}, async () => {
   const value = await callStudio("capture_screenshot") as { data?: string; mimeType?: string; width?: number; height?: number };
   if (!value?.data || value.mimeType !== "image/png") throw new Error("Studio did not return a PNG screenshot.");
@@ -168,4 +173,21 @@ server.tool("play_test", "Start a Studio play test. Requires confirm=true.", {
   content: [{ type: "text", text: JSON.stringify(await callStudio("play_test", args), null, 2) }]
 }));
 
+server.tool("get_test_status", "Read whether Studio is in Edit mode or has an active Play/Run test.", {}, async () => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_test_status"), null, 2) }]
+}));
+server.tool("start_video_recording", "Record the Roblox Studio window to MP4 on the Windows host. Requires FFmpeg on PATH or ROBLOX_STUDIO_FFMPEG.", {}, async () => {
+  if (REMOTE) { const value = await callStudio("start_video_recording"); return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] }; }
+  const response = await request("/v1/mcp/control", { method: "POST", body: JSON.stringify({ tool: "start_video_recording", args: {} }) });
+  if (!response.ok) throw new Error(`Recording start failed: HTTP ${response.status}`);
+  const value = await response.json() as { result: unknown };
+  return { content: [{ type: "text", text: JSON.stringify(value.result, null, 2) }] };
+});
+server.tool("stop_video_recording", "Stop the active MP4 recording and finalize the file on the Windows host.", {}, async () => {
+  if (REMOTE) { const value = await callStudio("stop_video_recording"); return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] }; }
+  const response = await request("/v1/mcp/control", { method: "POST", body: JSON.stringify({ tool: "stop_video_recording", args: {} }) });
+  if (!response.ok) throw new Error(`Recording stop failed: HTTP ${response.status}`);
+  const value = await response.json() as { result: unknown };
+  return { content: [{ type: "text", text: JSON.stringify(value.result, null, 2) }] };
+});
 await server.connect(new StdioServerTransport());
