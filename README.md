@@ -100,6 +100,16 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `execute_luau` | Executes supplied Luau in the selected Studio plugin context; requires `confirm: true` and a 50 KB code limit |
 | `output_get` | Reads up to 200 Output messages captured since the plugin loaded |
 | `play_test` | Starts Play or Run mode; requires `confirm: true` |
+| `get_selection` | Reads the current Studio selection |
+| `get_properties` | Reads explicitly requested properties from an Instance |
+| `set_properties` | Sets Instance properties; requires `confirm: true` |
+| `create_instance` | Creates an Instance under an existing parent; requires `confirm: true` |
+| `delete_instance` | Destroys an Instance; requires `confirm: true` and protects the DataModel root |
+| `search_instances` | Searches descendants by name and/or class |
+| `search_scripts` | Searches script source and returns matching excerpts |
+| `stop_test` | Requests termination of the active Studio test session; requires `confirm: true` |
+| `capture_screenshot` | Requests screenshot permission and returns a PNG of the Studio viewport |
+| `get_performance_stats` | Reads memory, physics FPS, runtime, gravity, and Instance-count metrics |
 
 ## Security notes
 
