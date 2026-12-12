@@ -662,12 +662,18 @@ local function handle(requestData: any): any
         if capture.BufferStatus ~= Enum.StudioCaptureBufferStatus.Ready then
             error("Screenshot capture failed: " .. table.concat(capture:GetErrors(), "; "))
         end
+        local width, height = capture.Resolution.X, capture.Resolution.Y
+        local scale = math.min(1, 1280 / width, 720 / height)
+        if scale < 1 then
+            capture = capture:ScaleAsync(Enum.ResamplerMode.Default, Vector2.new(math.floor(width * scale), math.floor(height * scale)))
+            width, height = capture.Resolution.X, capture.Resolution.Y
+        end
         local pngBytes = buffer.tostring(capture:GetBuffer())
         return {
             mimeType = "image/png",
             data = encodeBase64(pngBytes),
-            width = capture.Resolution.X,
-            height = capture.Resolution.Y,
+            width = width,
+            height = height,
             format = "PNG"
         }
     elseif tool == "get_performance_stats" then
@@ -681,7 +687,7 @@ local function handle(requestData: any): any
             distributedGameTime = Workspace.DistributedGameTime,
             gravity = Workspace.Gravity,
             descendantCount = countDescendants(game, 100000),
-            descendantCountCapped = countDescendants(game, 100000) >= 100000
+            descendantCountLimit = 100000
         }
     elseif tool == "script_read" then
         if type(args.path) ~= "string" or #args.path > 512 then
