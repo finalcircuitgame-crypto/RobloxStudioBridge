@@ -35,10 +35,16 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
 local widget = plugin:CreateDockWidgetPluginGuiAsync("RobloxStudioBridge.Main", widgetInfo)
 widget.Title = "RobloxStudioBridge"
 
+local rootLayoutOrder = 0
+
 local function make(className: string, props: {[string]: any}, parent: Instance): Instance
     local object = Instance.new(className)
     for key, value in pairs(props) do
         (object :: any)[key] = value
+    end
+    if parent.Name == "Root" and object:IsA("GuiObject") then
+        rootLayoutOrder += 1
+        (object :: GuiObject).LayoutOrder = rootLayoutOrder
     end
     object.Parent = parent
     return object
