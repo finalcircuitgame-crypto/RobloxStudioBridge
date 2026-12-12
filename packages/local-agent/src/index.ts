@@ -182,12 +182,26 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/v1/plugin/next") {
       getStudioSessions();
-      // Backward compatibility: older installed plugins poll without a studioId.
-      // Route those requests to the selected live session; upgraded plugins send
-      // their unique runtime ID to keep multiple Studio windows isolated.
+      // Legacy plugins do not send a studioId. Bind their poll only to the
+      // single registered non-UUID identity (PlaceId:JobId), never to whichever
+      // session happens to be selected. Otherwise an old window can steal a
+      // request intended for a different, GUID-identified Studio window.
       const requestedStudioId = url.searchParams.get("studioId");
-      const studioId = requestedStudioId ?? selectedStudioId;
-      if (!studioId || !studios.has(studioId)) return send(res, 409, { error: "Studio session is not registered" });
+      let studioId = requestedStudioId;
+      if (!studioId) {
+        const legacyStudioIds = [...studios.keys()].filter(
+          (id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+        );
+        if (legacyStudioIds.length !== 1) {
+          return send(res, 409, {
+            error: legacyStudioIds.length === 0
+              ? "This Studio plugin must be updated to send its runtime studioId."
+              : "Multiple legacy Studio sessions cannot be routed safely; update each Studio plugin."
+          });
+        }
+        [studioId] = legacyStudioIds;
+      }
+      if (!studios.has(studioId)) return send(res, 409, { error: "Studio session is not registered" });
       const item = [...pending.values()].find((candidate) => !candidate.targetStudioId || candidate.targetStudioId === studioId);
       if (!item) return send(res, 204, {});
       pending.delete(item.id);
