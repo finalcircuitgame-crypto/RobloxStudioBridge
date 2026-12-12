@@ -15,7 +15,7 @@ The repository includes a Rojo project file so the plugin can be packaged as a n
 
 3. The generated file will be at `dist/RobloxStudioBridge.rbxm`.
 4. In Roblox Studio, use the local plugin workflow to install/save that model as a local plugin. The model contains a Script named `RobloxStudioBridge`; keep it at the model root.
-5. Open the **RobloxStudioBridge** toolbar panel.
+5. Open the **RobloxStudioBridge** toolbar panel. The panel now includes connection health, Studio session status, and a live diagnostic feed.
 
 The `.rbxm` is a packaged copy of the plugin source at build time. After changing `Main.plugin.lua`, rebuild the model and reinstall/reload the local plugin to pick up the changes.
 
@@ -23,10 +23,14 @@ The `.rbxm` is a packaged copy of the plugin source at build time. After changin
 
 1. Start the local agent from the repository root.
 2. Paste the same `RSB_TOKEN` used by the local agent into the plugin panel.
-3. Click **Save token and connect**.
-4. Keep the panel open while sending MCP requests.
+3. Click **Save token · Connect**. The plugin registers its Studio session and begins reconnecting automatically if the local agent becomes temporarily unavailable.
+4. The background heartbeat and command-poll workers continue while the dock widget is hidden; the panel does not need to remain visible.
 
 The first localhost request may trigger a Studio plugin network permission prompt. Allow it only when the local agent is running on your own machine.
+
+## Dashboard and diagnostics
+
+The dock widget separates agent reachability from Studio-session registration. It shows the local agent status, current place/session registration, and recent Studio Output plus bridge events. Heartbeats, command polling, and health checks run in independent background workers so a slow request cannot prevent the session heartbeat from refreshing. The plugin continues polling when the panel is hidden.
 
 ## Supported operations
 
