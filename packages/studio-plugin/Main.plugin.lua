@@ -676,6 +676,8 @@ local function handle(requestData: any): any
             height = height,
             format = "PNG"
         }
+    elseif tool == "get_test_status" then
+        return { editModeActive = StudioTestService.EditModeActive, isRunning = RunService:IsRunning(), isStudio = RunService:IsStudio() }
     elseif tool == "get_performance_stats" then
         local memoryOk, memoryMb = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
         local fpsOk, physicsFps = pcall(function() return Workspace:GetRealPhysicsFPS() end)
