@@ -10,7 +10,17 @@ export const TOOL_NAMES = [
   "script_create",
   "execute_luau",
   "output_get",
-  "play_test"
+  "play_test",
+  "get_selection",
+  "get_properties",
+  "set_properties",
+  "create_instance",
+  "delete_instance",
+  "search_instances",
+  "search_scripts",
+  "stop_test",
+  "capture_screenshot",
+  "get_performance_stats"
 ] as const;
 
 export type ToolName = typeof TOOL_NAMES[number];

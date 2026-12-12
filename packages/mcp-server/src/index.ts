@@ -89,6 +89,72 @@ server.tool("script_create", "Create a new script under an existing parent. Requ
   content: [{ type: "text", text: JSON.stringify(await callStudio("script_create", args), null, 2) }]
 }));
 
+
+server.tool("get_selection", "Read the objects currently selected in Roblox Studio.", {}, async () => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_selection"), null, 2) }]
+}));
+server.tool("get_properties", "Read a list of properties from an Instance by Explorer path.", {
+  path: z.string().min(1).max(512),
+  properties: z.array(z.string().min(1).max(100)).min(1).max(50)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_properties", args), null, 2) }]
+}));
+server.tool("set_properties", "Set Instance properties. This modifies the place and requires confirm=true. Typed values can use {type:'Vector3',x,y,z}, {type:'Color3',r,g,b}, {type:'Vector2',x,y}, {type:'UDim2',xScale,xOffset,yScale,yOffset}, {type:'CFrame',components:[12 numbers]}, or {type:'EnumItem',enumType:'Enum.Material',name:'Plastic'}.", {
+  path: z.string().min(1).max(512),
+  properties: z.record(z.unknown()),
+  confirm: z.literal(true)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("set_properties", args), null, 2) }]
+}));
+server.tool("create_instance", "Create an Instance under an existing parent. This modifies the place and requires confirm=true.", {
+  parentPath: z.string().min(1).max(512),
+  name: z.string().min(1).max(100),
+  className: z.string().min(1).max(100),
+  properties: z.record(z.unknown()).optional(),
+  confirm: z.literal(true)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("create_instance", args), null, 2) }]
+}));
+server.tool("delete_instance", "Destroy an Instance by path. The DataModel root is protected; requires confirm=true.", {
+  path: z.string().min(1).max(512),
+  confirm: z.literal(true)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("delete_instance", args), null, 2) }]
+}));
+server.tool("search_instances", "Search descendants by partial name and/or exact class name.", {
+  query: z.string().max(200).default(""),
+  className: z.string().max(100).optional(),
+  rootPath: z.string().min(1).max(512).default("game"),
+  limit: z.number().int().min(1).max(100).default(50)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("search_instances", args), null, 2) }]
+}));
+server.tool("search_scripts", "Search Script, LocalScript, and ModuleScript source for a literal text query.", {
+  query: z.string().min(1).max(500),
+  rootPath: z.string().min(1).max(512).default("game"),
+  limit: z.number().int().min(1).max(50).default(25)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("search_scripts", args), null, 2) }]
+}));
+server.tool("stop_test", "Request that the active Studio test session stop. Requires confirm=true.", {
+  confirm: z.literal(true)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("stop_test", args), null, 2) }]
+}));
+server.tool("capture_screenshot", "Capture the active Roblox Studio viewport as a PNG. The plugin may prompt for screenshot permission.", {}, async () => {
+  const value = await callStudio("capture_screenshot") as { data?: string; mimeType?: string; width?: number; height?: number };
+  if (!value?.data || value.mimeType !== "image/png") throw new Error("Studio did not return a PNG screenshot.");
+  return {
+    content: [
+      { type: "image", data: value.data, mimeType: "image/png" },
+      { type: "text", text: JSON.stringify({ width: value.width, height: value.height, format: "PNG" }) }
+    ]
+  };
+});
+server.tool("get_performance_stats", "Read Roblox Studio runtime, memory, physics FPS, and Instance-count metrics.", {}, async () => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_performance_stats"), null, 2) }]
+}));
+
 server.tool("output_get", "Retrieve recent Roblox Studio Output messages.", {
   limit: z.number().int().min(1).max(200).default(50)
 }, async (args) => ({
