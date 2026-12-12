@@ -7,6 +7,10 @@ local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
+local Selection = game:GetService("Selection")
+local Stats = game:GetService("Stats")
+local Workspace = game:GetService("Workspace")
+local StudioCaptureService = game:GetService("StudioCaptureService")
 
 local BASE_URL = "http://127.0.0.1:32145"
 local POLL_INTERVAL = 0.6
@@ -381,6 +385,105 @@ local function explorerTree(instance: Instance, depth: number, maxDepth: number)
     return node
 end
 
+
+local function serializeValue(value: any): any
+    local valueType = typeof(value)
+    if valueType == "nil" or valueType == "string" or valueType == "number" or valueType == "boolean" then
+        return value
+    elseif valueType == "EnumItem" then
+        return { type = "EnumItem", enumType = tostring(value.EnumType), name = value.Name, value = value.Value }
+    elseif valueType == "Vector2" then
+        return { type = "Vector2", x = value.X, y = value.Y }
+    elseif valueType == "Vector3" then
+        return { type = "Vector3", x = value.X, y = value.Y, z = value.Z }
+    elseif valueType == "Color3" then
+        return { type = "Color3", r = value.R, g = value.G, b = value.B }
+    elseif valueType == "UDim" then
+        return { type = "UDim", scale = value.Scale, offset = value.Offset }
+    elseif valueType == "UDim2" then
+        return { type = "UDim2", xScale = value.X.Scale, xOffset = value.X.Offset, yScale = value.Y.Scale, yOffset = value.Y.Offset }
+    elseif valueType == "CFrame" then
+        return { type = "CFrame", components = { value:GetComponents() } }
+    elseif valueType == "BrickColor" then
+        return { type = "BrickColor", name = value.Name, number = value.Number }
+    elseif valueType == "NumberRange" then
+        return { type = "NumberRange", min = value.Min, max = value.Max }
+    elseif valueType == "Rect" then
+        return { type = "Rect", minX = value.Min.X, minY = value.Min.Y, maxX = value.Max.X, maxY = value.Max.Y }
+    end
+    return tostring(value)
+end
+
+local function decodeValue(value: any): any
+    if type(value) ~= "table" or type(value.type) ~= "string" then
+        return value
+    end
+    local kind = value.type
+    if kind == "Vector2" then
+        return Vector2.new(tonumber(value.x) or 0, tonumber(value.y) or 0)
+    elseif kind == "Vector3" then
+        return Vector3.new(tonumber(value.x) or 0, tonumber(value.y) or 0, tonumber(value.z) or 0)
+    elseif kind == "Color3" then
+        return Color3.new(tonumber(value.r) or 0, tonumber(value.g) or 0, tonumber(value.b) or 0)
+    elseif kind == "UDim" then
+        return UDim.new(tonumber(value.scale) or 0, tonumber(value.offset) or 0)
+    elseif kind == "UDim2" then
+        return UDim2.new(tonumber(value.xScale) or 0, tonumber(value.xOffset) or 0, tonumber(value.yScale) or 0, tonumber(value.yOffset) or 0)
+    elseif kind == "CFrame" and type(value.components) == "table" and #value.components == 12 then
+        return CFrame.new(table.unpack(value.components))
+    elseif kind == "BrickColor" and type(value.name) == "string" then
+        return BrickColor.new(value.name)
+    elseif kind == "NumberRange" then
+        return NumberRange.new(tonumber(value.min) or 0, tonumber(value.max) or 0)
+    elseif kind == "Rect" then
+        return Rect.new(tonumber(value.minX) or 0, tonumber(value.minY) or 0, tonumber(value.maxX) or 0, tonumber(value.maxY) or 0)
+    elseif kind == "EnumItem" and type(value.enumType) == "string" and type(value.name) == "string" then
+        local enumName = string.match(value.enumType, "^Enum%.(.+)$")
+        if not enumName then error("Invalid enum type") end
+        local enum = (Enum :: any)[enumName]
+        if not enum then error("Unknown enum type: " .. enumName) end
+        return enum[value.name]
+    end
+    error("Unsupported encoded property type: " .. kind)
+end
+
+local BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function encodeBase64(input: string): string
+    local output = {}
+    for index = 1, #input, 3 do
+        local a = string.byte(input, index) or 0
+        local b = string.byte(input, index + 1)
+        local c = string.byte(input, index + 2)
+        local triple = bit32.lshift(a, 16) + bit32.lshift(b or 0, 8) + (c or 0)
+        local one = bit32.band(bit32.rshift(triple, 18), 63) + 1
+        local two = bit32.band(bit32.rshift(triple, 12), 63) + 1
+        local three = bit32.band(bit32.rshift(triple, 6), 63) + 1
+        local four = bit32.band(triple, 63) + 1
+        table.insert(output, string.sub(BASE64_ALPHABET, one, one))
+        table.insert(output, string.sub(BASE64_ALPHABET, two, two))
+        table.insert(output, b and string.sub(BASE64_ALPHABET, three, three) or "=")
+        table.insert(output, c and string.sub(BASE64_ALPHABET, four, four) or "=")
+    end
+    return table.concat(output)
+end
+
+local function selectedInstances()
+    local result = {}
+    for _, instance in ipairs(Selection:Get()) do
+        table.insert(result, { name = instance.Name, className = instance.ClassName, path = fullPath(instance) })
+    end
+    return result
+end
+
+local function countDescendants(root: Instance, cap: number): number
+    local count = 0
+    for _, _ in ipairs(root:GetDescendants()) do
+        count += 1
+        if count >= cap then break end
+    end
+    return count
+end
+
 local function handle(requestData: any): any
     if type(requestData) ~= "table" or type(requestData.id) ~= "string" then
         error("Malformed request")
@@ -411,6 +514,175 @@ local function handle(requestData: any): any
             error("Explorer path not found: " .. path)
         end
         return explorerTree(target, 0, maxDepth)
+
+    elseif tool == "get_selection" then
+        return { count = #Selection:Get(), selection = selectedInstances() }
+    elseif tool == "get_properties" then
+        if type(args.path) ~= "string" or #args.path > 512 then error("Invalid Instance path") end
+        if type(args.properties) ~= "table" or #args.properties < 1 or #args.properties > 50 then
+            error("properties must contain 1–50 property names")
+        end
+        local target = findPath(args.path)
+        if not target then error("Instance not found: " .. args.path) end
+        local values = {}
+        for _, propertyName in ipairs(args.properties) do
+            if type(propertyName) ~= "string" or #propertyName < 1 or #propertyName > 100 then
+                error("Invalid property name")
+            end
+            local ok, value = pcall(function() return (target :: any)[propertyName] end)
+            values[propertyName] = ok and serializeValue(value) or { error = tostring(value) }
+        end
+        return { path = fullPath(target), className = target.ClassName, properties = values }
+    elseif tool == "set_properties" then
+        if args.confirm ~= true then error("set_properties requires confirm=true") end
+        if type(args.path) ~= "string" or #args.path > 512 or type(args.properties) ~= "table" then
+            error("Invalid path or properties")
+        end
+        local target = findPath(args.path)
+        if not target then error("Instance not found: " .. args.path) end
+        local updated = {}
+        for propertyName, encodedValue in pairs(args.properties) do
+            if type(propertyName) ~= "string" or #propertyName > 100 then error("Invalid property name") end
+            local value = decodeValue(encodedValue)
+            local ok, err = pcall(function() (target :: any)[propertyName] = value end)
+            if not ok then error("Could not set " .. propertyName .. ": " .. tostring(err)) end
+            table.insert(updated, propertyName)
+        end
+        return { path = fullPath(target), updated = updated, count = #updated }
+    elseif tool == "create_instance" then
+        if args.confirm ~= true then error("create_instance requires confirm=true") end
+        if type(args.parentPath) ~= "string" or #args.parentPath > 512 then error("Invalid parent path") end
+        if type(args.name) ~= "string" or #args.name < 1 or #args.name > 100 or string.find(args.name, "[/\\\\%.]") then
+            error("Invalid Instance name")
+        end
+        if type(args.className) ~= "string" or #args.className < 1 or #args.className > 100 then error("Invalid className") end
+        local parent = findPath(args.parentPath)
+        if not parent then error("Parent not found: " .. args.parentPath) end
+        if parent:FindFirstChild(args.name) then error("An object with that name already exists under the parent") end
+        local createOk, objectOrError = pcall(function() return Instance.new(args.className) end)
+        if not createOk then error("Could not create class " .. args.className .. ": " .. tostring(objectOrError)) end
+        local object = objectOrError :: Instance
+        object.Name = args.name
+        if type(args.properties) == "table" then
+            for propertyName, encodedValue in pairs(args.properties) do
+                if propertyName ~= "Name" and propertyName ~= "Parent" then
+                    local value = decodeValue(encodedValue)
+                    local ok, err = pcall(function() (object :: any)[propertyName] = value end)
+                    if not ok then object:Destroy(); error("Could not set " .. propertyName .. ": " .. tostring(err)) end
+                end
+            end
+        end
+        object.Parent = parent
+        return { path = fullPath(object), className = object.ClassName, created = true }
+    elseif tool == "delete_instance" then
+        if args.confirm ~= true then error("delete_instance requires confirm=true") end
+        if type(args.path) ~= "string" or #args.path > 512 or args.path == "game" then error("Invalid or protected Instance path") end
+        local target = findPath(args.path)
+        if not target then error("Instance not found: " .. args.path) end
+        local path = fullPath(target)
+        target:Destroy()
+        return { path = path, deleted = true }
+    elseif tool == "search_instances" then
+        local rootPath = args.rootPath or "game"
+        local query = string.lower(tostring(args.query or ""))
+        local className = args.className
+        local limit = math.clamp(math.floor(tonumber(args.limit) or 50), 1, 100)
+        if type(rootPath) ~= "string" or #rootPath > 512 then error("Invalid rootPath") end
+        if className ~= nil and (type(className) ~= "string" or #className > 100) then error("Invalid className") end
+        local root = findPath(rootPath)
+        if not root then error("Search root not found: " .. rootPath) end
+        local matches = {}
+        local scanned = 0
+        for _, instance in ipairs(root:GetDescendants()) do
+            scanned += 1
+            if scanned > 20000 then break end
+            local nameMatches = query == "" or string.find(string.lower(instance.Name), query, 1, true) ~= nil
+            local classMatches = className == nil or instance.ClassName == className
+            if nameMatches and classMatches then
+                table.insert(matches, { name = instance.Name, className = instance.ClassName, path = fullPath(instance) })
+                if #matches >= limit then break end
+            end
+        end
+        return { rootPath = rootPath, query = query, scanned = scanned, truncated = scanned >= 20000, count = #matches, results = matches }
+    elseif tool == "search_scripts" then
+        local rootPath = args.rootPath or "game"
+        local query = string.lower(tostring(args.query or ""))
+        if query == "" or #query > 500 then error("query must be 1–500 characters") end
+        local limit = math.clamp(math.floor(tonumber(args.limit) or 25), 1, 50)
+        if type(rootPath) ~= "string" or #rootPath > 512 then error("Invalid rootPath") end
+        local root = findPath(rootPath)
+        if not root then error("Search root not found: " .. rootPath) end
+        local matches = {}
+        local scanned = 0
+        for _, instance in ipairs(root:GetDescendants()) do
+            if instance:IsA("LuaSourceContainer") then
+                scanned += 1
+                local readOk, scriptSource = pcall(function() return instance.Source end)
+                if readOk and type(scriptSource) == "string" then
+                    local lowered = string.lower(scriptSource)
+                    local foundAt = string.find(lowered, query, 1, true)
+                    if foundAt then
+                        local startAt = math.max(1, foundAt - 100)
+                        local endAt = math.min(#scriptSource, foundAt + #query + 140)
+                        table.insert(matches, {
+                            name = instance.Name,
+                            className = instance.ClassName,
+                            path = fullPath(instance),
+                            excerpt = string.sub(scriptSource, startAt, endAt)
+                        })
+                        if #matches >= limit then break end
+                    end
+                end
+            end
+            if scanned >= 2000 then break end
+        end
+        return { query = query, scannedScripts = scanned, count = #matches, results = matches }
+    elseif tool == "stop_test" then
+        if args.confirm ~= true then error("stop_test requires confirm=true") end
+        if StudioTestService.EditModeActive then
+            return { stopped = false, reason = "Studio is already in Edit mode." }
+        end
+        local ok, err = pcall(function() StudioTestService:EndTest("Stopped by RobloxStudioBridge") end)
+        if not ok then error("StudioTestService could not stop this test from the plugin context: " .. tostring(err)) end
+        return { stopped = true, message = "Stop request sent to StudioTestService." }
+    elseif tool == "capture_screenshot" then
+        local permissionOk, permitted = pcall(function() return StudioCaptureService:RequestScreenshotPermissionAsync() end)
+        if not permissionOk then error("Screenshot permission request failed: " .. tostring(permitted)) end
+        if not permitted then error("Screenshot permission was not granted.") end
+        if not StudioCaptureService:CanCaptureScreenshot() then error("Studio cannot capture the viewport right now.") end
+        local capture = StudioCaptureService:CaptureScreenshot({
+            Format = Enum.StudioCaptureScreenshotFormat.PNG,
+            UICaptureMode = Enum.UICaptureMode.All
+        })
+        local deadline = os.clock() + 15
+        while capture.BufferStatus == Enum.StudioCaptureBufferStatus.NotStarted or capture.BufferStatus == Enum.StudioCaptureBufferStatus.Pending do
+            if os.clock() >= deadline then error("Screenshot capture timed out.") end
+            task.wait(0.1)
+        end
+        if capture.BufferStatus ~= Enum.StudioCaptureBufferStatus.Ready then
+            error("Screenshot capture failed: " .. table.concat(capture:GetErrors(), "; "))
+        end
+        local pngBytes = buffer.tostring(capture:GetBuffer())
+        return {
+            mimeType = "image/png",
+            data = encodeBase64(pngBytes),
+            width = capture.Resolution.X,
+            height = capture.Resolution.Y,
+            format = "PNG"
+        }
+    elseif tool == "get_performance_stats" then
+        local memoryOk, memoryMb = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+        local fpsOk, physicsFps = pcall(function() return Workspace:GetRealPhysicsFPS() end)
+        return {
+            isStudio = RunService:IsStudio(),
+            isRunning = RunService:IsRunning(),
+            totalMemoryMb = memoryOk and memoryMb or nil,
+            physicsFps = fpsOk and physicsFps or nil,
+            distributedGameTime = Workspace.DistributedGameTime,
+            gravity = Workspace.Gravity,
+            descendantCount = countDescendants(game, 100000),
+            descendantCountCapped = countDescendants(game, 100000) >= 100000
+        }
     elseif tool == "script_read" then
         if type(args.path) ~= "string" or #args.path > 512 then
             error("Invalid script path")
