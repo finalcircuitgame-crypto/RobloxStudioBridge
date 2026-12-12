@@ -79,7 +79,7 @@ async function stopVideoRecording(): Promise<unknown> {
 }
 async function stopStudioTest(): Promise<unknown> {
   const script = `
-Add-Type -TypeDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);' -Name Native -Namespace RSB
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace RSB { public class Native { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); } }'
 $p = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $p) { throw 'Roblox Studio window not found.' }
 [RSB.Native]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
