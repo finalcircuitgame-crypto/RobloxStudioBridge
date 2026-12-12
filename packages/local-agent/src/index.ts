@@ -43,9 +43,33 @@ async function getStudioWindowTitle(): Promise<string> {
   if (!title) throw new Error("Could not find an open Roblox Studio window.");
   return title;
 }
-async function captureStudioScreenshot(): Promise<unknown> {
+async function getStudioWindowTitleForSession(studioId: string): Promise<string> {
+  const session = studios.get(studioId);
+  if (!session) throw new Error("The requesting Studio session is not connected.");
+
+  const script = "$items = @(Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object Id, MainWindowTitle); ConvertTo-Json -InputObject $items -Compress";
+  const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 5000, windowsHide: true });
+  if (!stdout.trim()) throw new Error("Could not find an open Roblox Studio window.");
+  const parsed = JSON.parse(stdout.trim()) as { Id: number; MainWindowTitle: string } | Array<{ Id: number; MainWindowTitle: string }>;
+  const windows = Array.isArray(parsed) ? parsed : [parsed];
+  const placeName = session.placeName?.trim().toLocaleLowerCase();
+  const matches = placeName
+    ? windows.filter((item) => item.MainWindowTitle.toLocaleLowerCase().includes(placeName))
+    : [];
+
+  if (matches.length === 1) return matches[0].MainWindowTitle;
+  if (matches.length > 1) {
+    throw new Error(`More than one Roblox Studio window matches "${session.placeName}". Screenshot refused rather than capturing the wrong Studio.`);
+  }
+  if (windows.length === 1) return windows[0].MainWindowTitle;
+
+  const titles = windows.map((item) => item.MainWindowTitle).filter(Boolean);
+  throw new Error(`Could not uniquely match Studio session "${session.placeName ?? studioId}" to a window. Open Studio windows: ${titles.join(" | ") || "none"}`);
+}
+
+async function captureStudioScreenshot(studioId: string): Promise<unknown> {
   const ffmpeg = process.env.ROBLOX_STUDIO_FFMPEG || "ffmpeg";
-  const title = await getStudioWindowTitle();
+  const title = await getStudioWindowTitleForSession(studioId);
   const args = [
     "-hide_banner", "-loglevel", "error",
     "-f", "gdigrab", "-framerate", "1", "-draw_mouse", "1",
@@ -257,7 +281,11 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/v1/plugin/capture-screenshot") {
-      const result = await captureStudioScreenshot();
+      const body = await readJson(req);
+      if (typeof body?.studioId !== "string" || body.studioId.length < 1 || body.studioId.length > 128) {
+        return send(res, 400, { error: "A valid Studio session ID is required for screenshot capture." });
+      }
+      const result = await captureStudioScreenshot(body.studioId);
       return send(res, 200, result);
     }
 
