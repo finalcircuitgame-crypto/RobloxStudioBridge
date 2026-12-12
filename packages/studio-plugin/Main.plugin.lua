@@ -27,10 +27,10 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     Enum.InitialDockState.Right,
     false,
     false,
-    420,
-    560,
-    340,
-    360
+    460,
+    700,
+    380,
+    520
 )
 local widget = plugin:CreateDockWidgetPluginGuiAsync("RobloxStudioBridge.Main", widgetInfo)
 widget.Title = "RobloxStudioBridge"
@@ -627,11 +627,12 @@ task.spawn(function()
     while true do
         task.wait(HEARTBEAT_INTERVAL)
         if #token >= 32 then
+            local wasConnected = connected
             local ok, result = sendHello()
             connected = ok
             if ok then
                 lastHelloAt = os.clock()
-                if not connected then
+                if not wasConnected then
                     addDiagnostic("Local agent heartbeat restored.")
                 end
             else
