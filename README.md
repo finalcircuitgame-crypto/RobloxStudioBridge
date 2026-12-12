@@ -107,7 +107,7 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `delete_instance` | Destroys an Instance; requires `confirm: true` and protects the DataModel root |
 | `search_instances` | Searches descendants by name and/or class |
 | `search_scripts` | Searches script source and returns matching excerpts |
-| `stop_test` | Requests termination of the active Studio test session; requires `confirm: true` |
+| `stop_test` | Attempts to end the active test through `StudioTestService`; requires `confirm: true`. Roblox only permits `EndTest` from the running server DataModel, so the plugin context may reject the request. |
 | `capture_screenshot` | Requests screenshot permission and returns a PNG of the Studio viewport |
 | `get_performance_stats` | Reads memory, physics FPS, runtime, gravity, and Instance-count metrics |
 
