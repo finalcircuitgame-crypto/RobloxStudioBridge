@@ -35,6 +35,19 @@ An installer that only adds a sign-up screen would be misleading: newly created 
 - Connect ChatGPT: open the MCP OAuth flow and show the gateway URL to add in ChatGPT.
 - Verify: run read-only checks and show agent, plugin, account, and OAuth connection status.
 
+## Existing installation adoption
+
+The desktop GUI also supports users who already run the pre-installer version of the bridge.
+
+- Choose **Use my existing setup (.env)** and select the existing project's `.env` file.
+- The app reads only the local bridge settings it needs (`RSB_TOKEN`, relay/device settings, and optional agent token), then stores the imported values encrypted with Windows-backed Electron safe storage.
+- If the old local agent is already running, the GUI authenticates to its loopback health endpoint and attaches without starting a second process.
+- If it is not running, the GUI starts the bundled agent with the imported credentials. It does not overwrite the Studio plugin or generate a new plugin token.
+- The existing plugin must already have its saved `RSB_TOKEN` setting. The app never attempts to read Roblox Studio's private plugin settings.
+- The imported `.env` file is read-only and is not modified or deleted. The user can continue using the old project independently.
+- A legacy cloud relay setup still needs its existing device token and compatible backend configuration. Importing credentials does not silently migrate database ownership or deploy backend changes.
+
+Do not click the fresh-install action after importing a legacy setup. The GUI keeps the two setup modes separate to avoid replacing the existing plugin or creating a duplicate agent.
 ## Packaging
 
 Use an Electron Windows desktop shell for the first release so the Node.js agent can be bundled as an application sidecar without requiring a separate Node installation. Produce an x64 NSIS installer. Keep the installer per-user by default (no administrator prompt), and provide an explicit option for startup-at-login.
