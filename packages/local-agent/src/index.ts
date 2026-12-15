@@ -656,12 +656,18 @@ async function runRemoteWorker(): Promise<void> {
   if (!RELAY_URL || !DEVICE_ID) return;
 
   const tokenDirectory = join(homedir(), ".roblox-studio-bridge");
-  const tokenFile = join(tokenDirectory, "agent-token");
+  const tokenFile = join(tokenDirectory, `agent-token-${DEVICE_ID ?? "default"}`);
+  const legacyTokenFile = join(tokenDirectory, "agent-token");
   if (!AGENT_TOKEN) {
     try {
       AGENT_TOKEN = (await readFile(tokenFile, "utf8")).trim();
     } catch {
-      // First pairing: no local token file exists yet.
+      // Existing installations used one shared filename. Only reuse it for
+      // the explicitly configured legacy device during the migration window.
+      if (DEVICE_ID && DEVICE_ID === process.env.RSB_DEFAULT_DEVICE_ID) {
+        try { AGENT_TOKEN = (await readFile(legacyTokenFile, "utf8")).trim(); }
+        catch { /* First pairing for this device. */ }
+      }
     }
   }
   if (!AGENT_TOKEN && PAIRING_CODE) {
