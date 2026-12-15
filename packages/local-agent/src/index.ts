@@ -355,6 +355,8 @@ const server = createServer(async (req, res) => {
         studioConnected: getStudioSessions().sessions.length > 0,
       studioSessions: getStudioSessions().sessions.length,
       selectedStudioId,
+      relayState: remoteState,
+      relayError: remoteLastError,
         queuedRequests: pending.size,
         inFlightRequests: inFlight.size
       });
@@ -543,6 +545,8 @@ const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
 const DEVICE_ID = process.env.RSB_DEVICE_ID;
 let AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
 const PAIRING_CODE = process.env.RSB_PAIRING_CODE;
+let remoteState: "disabled" | "pairing" | "connected" | "reconnecting" = RELAY_URL ? "pairing" : "disabled";
+let remoteLastError: string | null = null;
 const remoteConfigCount = [RELAY_URL, DEVICE_ID].filter(Boolean).length;
 if (remoteConfigCount !== 0 && remoteConfigCount !== 2) {
   throw new Error("Remote mode requires RSB_RELAY_URL and RSB_DEVICE_ID together.");
@@ -699,6 +703,8 @@ async function runRemoteWorker(): Promise<void> {
   if (!AGENT_TOKEN) {
     throw new Error("Remote mode needs RSB_AGENT_TOKEN or RSB_PAIRING_CODE for first-time pairing.");
   }
+  remoteState = "connected";
+  remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
   while (true) {
     try {
@@ -712,10 +718,14 @@ async function runRemoteWorker(): Promise<void> {
         continue;
       }
       if (!response.ok) {
-        console.error(`Relay poll failed: HTTP ${response.status}`);
+        remoteState = "reconnecting";
+        remoteLastError = `Relay poll failed: HTTP ${response.status}`;
+        console.error(remoteLastError);
         await wait(1_000);
         continue;
       }
+      remoteState = "connected";
+      remoteLastError = null;
 
       const job = await response.json() as BridgeRequest;
       if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
@@ -737,5 +747,15 @@ async function runRemoteWorker(): Promise<void> {
   }
 }
 if (RELAY_URL) {
-  void runRemoteWorker();
+  const startWorker = async (): Promise<void> => {
+    try {
+      await runRemoteWorker();
+    } catch (error) {
+      remoteState = "reconnecting";
+      remoteLastError = error instanceof Error ? error.message : "Remote pairing failed.";
+      console.error("Remote relay worker could not start:", remoteLastError);
+      setTimeout(() => void startWorker(), 5_000);
+    }
+  };
+  void startWorker();
 }
