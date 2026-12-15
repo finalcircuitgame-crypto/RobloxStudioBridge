@@ -15,7 +15,7 @@ let agentLogs = [];
 const sessionPath = () => path.join(app.getPath("userData"), "auth-session.enc");
 const devicePath = () => path.join(app.getPath("userData"), "device.json");
 const secretsPath = () => path.join(app.getPath("userData"), "device-secrets.enc");
-const agentTokenPath = () => path.join(os.homedir(), ".roblox-studio-bridge", "agent-token");
+const agentTokenPath = (deviceId) => path.join(os.homedir(), ".roblox-studio-bridge", `agent-token-${deviceId}`);
 const pluginPath = () => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Roblox", "Plugins", "RobloxStudioBridge.lua");
 
 const secureAuthStorage = {
@@ -206,14 +206,19 @@ ipcMain.handle("bridge:get-status", async () => {
 ipcMain.handle("bridge:connect-studio", async () => {
   const session = await getSession();
   if (!session) throw new Error("Sign in before connecting Roblox Studio.");
-  const device = await readDevice();
+  let device = await readDevice();
+  if (device.userId && device.userId !== session.user.id) {
+    device = { deviceId: randomUUID() };
+  }
+  device = { ...device, userId: session.user.id };
+  await writeDevice(device);
   const secrets = await readSecrets() ?? {
     pluginToken: randomBytes(32).toString("base64url"),
     bootstrapSecret: randomBytes(32).toString("base64url")
   };
   await writeSecrets(secrets);
 
-  const alreadyPaired = await fs.access(agentTokenPath()).then(() => true).catch(() => false);
+  const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
   const pairing = alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
   await installPlugin(secrets.bootstrapSecret);
   startAgent({
