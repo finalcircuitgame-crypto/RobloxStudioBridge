@@ -16,6 +16,8 @@ async function refresh() {
   $("studioStatus").textContent = [
     `Device: ${status.deviceId}`,
     `Local agent: ${status.agentHealthy ? "running" : "not running"}`,
+    `Cloud relay: ${status.relayState || "unknown"}`,
+    ...(status.relayError ? [`Relay error: ${status.relayError}`] : []),
     `Studio plugin: ${status.pluginInstalled ? "installed" : "not installed"}`,
     ...status.agentLogs
   ].join("\n");
