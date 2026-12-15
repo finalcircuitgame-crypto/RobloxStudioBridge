@@ -211,6 +211,12 @@ function getStudioSessions() {
     if (now - studio.lastSeenAt > SESSION_TTL_MS) studios.delete(id);
   }
 
+  if (selectedStudioId && !studios.has(selectedStudioId)) {
+    // Keep the saved fingerprint, but release the expired runtime GUID so a
+    // uniquely matching reconnect can restore the selection after registration.
+    selectedStudioId = null;
+  }
+
   const online = [...studios.values()].filter((studio) => now - studio.lastSeenAt <= SESSION_TTL_MS);
   if (!selectedStudioId && selectedSessionFingerprint) {
     const restored = online.filter((studio) => sessionFingerprint(studio) === selectedSessionFingerprint);
@@ -218,11 +224,17 @@ function getStudioSessions() {
     // Two windows opened on the same place are intentionally treated as ambiguous.
     if (restored.length === 1 && now - restored[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
       selectedStudioId = restored[0].studioId;
+      void persistSessionSelection(restored[0]).catch((error) => {
+        console.error("Could not persist restored Studio session selection:", error);
+      });
     }
   }
   if (!selectedStudioId && online.length === 1 &&
       now - online[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
     selectedStudioId = online[0].studioId;
+    void persistSessionSelection(online[0]).catch((error) => {
+      console.error("Could not persist automatic Studio session selection:", error);
+    });
   }
 
   return {
