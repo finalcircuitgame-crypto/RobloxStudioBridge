@@ -10,8 +10,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const deviceId = await resolveDeviceForUser(userId);
   const tool = req.body?.tool;
   const args = req.body?.args;
-  if (!deviceId || typeof tool !== "string" || !TOOLS.has(tool) || !args || typeof args !== "object" || Array.isArray(args))
-    return res.status(400).json({ error: "Invalid tool request or no paired device is registered for this account" });
+  if (!deviceId) return res.status(409).json({ error: "No paired device is registered for this account." });
+  if (typeof tool !== "string" || !TOOLS.has(tool) || !args || typeof args !== "object" || Array.isArray(args))
+    return res.status(400).json({ error: "Invalid tool request." });
   const id = randomUUID();
   const now = new Date();
   const expires = new Date(now.getTime() + 45_000);
