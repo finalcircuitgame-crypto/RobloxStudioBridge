@@ -317,6 +317,13 @@ ipcMain.handle("bridge:get-status", async () => {
 });
 
 ipcMain.handle("bridge:connect-studio", async () => {
+  const legacy = await readLegacyConfig();
+  const managedSecrets = await readSecrets();
+  if (legacy && !managedSecrets) {
+    const health = await getAgentHealth(legacy.RSB_TOKEN);
+    if (health) return { pluginPath: pluginPath(), deviceId: legacy.RSB_DEVICE_ID || "existing device", agentStarted: false, instruction: "Your older installation is already attached. No plugin changes were made." };
+    throw new Error("You imported an older setup. Use “Use my existing setup” to reconnect it; this button is only for creating a fresh managed installation.");
+  }
   const session = await getSession();
   if (!session) throw new Error("Sign in before connecting Roblox Studio.");
   let device = await readDevice();
