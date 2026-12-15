@@ -371,6 +371,21 @@ const server = createServer(async (req, res) => {
       return send(res, 200, item);
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/plugin/select-session") {
+      const body = await readJson(req);
+      if (typeof body?.studioId !== "string" || !studios.has(body.studioId)) {
+        return send(res, 404, { error: "Studio session is not registered. Wait for its heartbeat, then try again." });
+      }
+      const session = studios.get(body.studioId)!;
+      if (Date.now() - session.lastSeenAt > SESSION_TTL_MS) {
+        studios.delete(body.studioId);
+        if (selectedStudioId === body.studioId) selectedStudioId = null;
+        return send(res, 409, { error: "Studio session heartbeat expired. Reconnect the plugin and try again." });
+      }
+      selectedStudioId = body.studioId;
+      return send(res, 200, { ok: true, selectedStudioId, placeId: session.placeId, placeName: session.placeName });
+    }
+
     if (req.method === "POST" && url.pathname === "/v1/plugin/hello") {
       const body = await readJson(req);
       if (typeof body?.studioId !== "string" || body.studioId.length < 1 || body.studioId.length > 128) {
