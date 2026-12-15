@@ -83,7 +83,7 @@ Each event includes a timestamp, severity, component, event name, message, and s
 
 Each running Studio plugin instance registers a unique runtime session ID and refreshes its heartbeat every four seconds. The local agent tracks sessions independently, expires sessions after 15 seconds without a heartbeat, and only hands a queued request to the Studio window it targets. This prevents two open Studio windows from claiming each other's requests.
 
-Use `list_studio_sessions` to see connected windows, place names, PlaceIds, session IDs, and the current selection. Use `select_studio_session` with one of those session IDs to choose the destination for subsequent Studio commands. The selection is held by the local agent process and applies to MCP requests routed through that agent. If the selected Studio window closes, the agent automatically falls back to another live session.
+Use `list_studio_sessions` to see connected windows, place names, PlaceIds, session IDs, and the current selection. Use `select_studio_session` with one of those session IDs to choose the destination for subsequent Studio commands. The agent waits briefly for windows to register before auto-selecting a sole connected session. With multiple windows, an explicit selection is required. The selected place identity is saved under `%USERPROFILE%\\.roblox-studio-bridge\\selected-studio.json` and restored only when it uniquely matches one connected window. If two windows have the same place identity, restoration is considered ambiguous and commands are blocked until you select one. A disconnected selection is never silently replaced; select another online session explicitly.
 
 ## Implemented MCP tools
 
