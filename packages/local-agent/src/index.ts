@@ -32,6 +32,7 @@ const completed = new Map<string, BridgeResult>();
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
 let selectedSessionFingerprint: string | null = null;
+let selectionMode: "none" | "auto" | "restored" | "explicit" = "none";
 const SESSION_TTL_MS = 15_000;
 const SESSION_SELECTION_GRACE_MS = 2_000;
 const selectionFile = join(homedir(), ".roblox-studio-bridge", "selected-studio.json");
@@ -224,6 +225,7 @@ function getStudioSessions() {
     // Two windows opened on the same place are intentionally treated as ambiguous.
     if (restored.length === 1 && now - restored[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
       selectedStudioId = restored[0].studioId;
+      selectionMode = "restored";
       void persistSessionSelection(restored[0]).catch((error) => {
         console.error("Could not persist restored Studio session selection:", error);
       });
@@ -232,6 +234,7 @@ function getStudioSessions() {
   if (!selectedStudioId && online.length === 1 &&
       now - online[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
     selectedStudioId = online[0].studioId;
+    selectionMode = "auto";
     void persistSessionSelection(online[0]).catch((error) => {
       console.error("Could not persist automatic Studio session selection:", error);
     });
@@ -257,6 +260,7 @@ function handleSessionTool(tool: string, args: Record<string, unknown>): unknown
     const session = getStudioSessions().sessions.find((item) => item.studioId === studioId);
     if (!session?.connected) throw new Error("That Studio session is offline.");
     selectedStudioId = studioId;
+    selectionMode = "explicit";
     const selected = studios.get(studioId)!;
     void persistSessionSelection(selected).catch((error) => {
       console.error("Could not persist Studio session selection:", error);
@@ -446,6 +450,7 @@ const server = createServer(async (req, res) => {
         return send(res, 409, { error: "Studio session heartbeat expired. Reconnect the plugin and try again." });
       }
       selectedStudioId = body.studioId;
+      selectionMode = "explicit";
       void persistSessionSelection(session).catch((error) => {
         console.error("Could not persist Studio session selection:", error);
       });
@@ -468,8 +473,14 @@ const server = createServer(async (req, res) => {
         lastSeenAt: now
       };
       studios.set(body.studioId, studio);
-      // Selection is resolved by getStudioSessions after a short registration
-      // grace period. Never let the first window to heartbeat win by accident.
+      // If another window appears after a single-window auto-selection, revoke
+      // that guess. Explicit user selections remain stable.
+      const onlineCount = [...studios.values()].filter((item) => now - item.lastSeenAt <= SESSION_TTL_MS).length;
+      if (onlineCount > 1 && (selectionMode === "auto" || selectionMode === "restored")) {
+        selectedStudioId = null;
+        selectionMode = "none";
+      }
+      // Selection is resolved after a short registration grace period.
       return send(res, 200, { ok: true, selected: selectedStudioId === body.studioId });
     }
 
