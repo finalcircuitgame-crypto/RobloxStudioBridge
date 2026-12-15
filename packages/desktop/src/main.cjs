@@ -115,21 +115,31 @@ async function stopExistingAgent(pluginToken) {
   agentProcess = null;
 }
 
-async function agentIsHealthy(pluginToken) {
+async function getAgentHealth(pluginToken) {
   try {
     const response = await fetch(`http://127.0.0.1:${config.localAgentPort}/health`, {
       headers: { authorization: `Bearer ${pluginToken}` },
       signal: AbortSignal.timeout(1200)
     });
-    return response.ok;
-  } catch { return false; }
+    if (!response.ok) return null;
+    return await response.json();
+  } catch { return null; }
+}
+async function agentIsHealthy(pluginToken) {
+  return Boolean(await getAgentHealth(pluginToken));
 }
 async function waitForAgent(pluginToken) {
-  for (let attempt = 0; attempt < 15; attempt++) {
-    if (await agentIsHealthy(pluginToken)) return true;
+  let localAgentStarted = false;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const health = await getAgentHealth(pluginToken);
+    if (health) {
+      localAgentStarted = true;
+      if (!config.relayUrl || health.relayState === "connected") return true;
+    }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  throw new Error("The local agent did not start. Check that another Bridge instance is not using port 32145.");
+  if (!localAgentStarted) throw new Error("The local agent did not start. Check that another Bridge instance is not using port 32145.");
+  throw new Error("The local agent started, but it could not pair with the cloud relay. Check your internet connection and try Connect Studio again.");
 }
 
 function startAgent({ pluginToken, bootstrapSecret, deviceId, pairingCode }) {
@@ -220,6 +230,8 @@ ipcMain.handle("bridge:get-status", async () => {
     email: session?.user?.email ?? null,
     deviceId: device.deviceId,
     agentHealthy: healthy,
+    relayState: healthy ? (await getAgentHealth(secrets.pluginToken))?.relayState ?? "unknown" : "offline",
+    relayError: healthy ? (await getAgentHealth(secrets.pluginToken))?.relayError ?? null : null,
     pluginInstalled: await fs.access(pluginPath()).then(() => true).catch(() => false),
     agentLogs: agentLogs.slice(-8)
   };
@@ -252,8 +264,8 @@ ipcMain.handle("bridge:connect-studio", async () => {
       deviceId: device.deviceId,
       pairingCode: pairing?.pairingCode
     });
-    await waitForAgent(secrets.pluginToken);
   }
+  await waitForAgent(secrets.pluginToken);
   await writeDevice({ ...device, paired: true, pluginInstalledAt: new Date().toISOString() });
 
   return {
