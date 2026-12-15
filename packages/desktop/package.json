@@ -28,7 +28,7 @@
     ],
     "extraResources": [
       {
-        "from": "../../dist",
+        "from": "../local-agent/dist",
         "to": "agent"
       },
       {
