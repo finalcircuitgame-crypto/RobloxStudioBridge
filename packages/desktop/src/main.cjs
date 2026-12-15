@@ -120,6 +120,13 @@ async function agentIsHealthy(pluginToken) {
     return response.ok;
   } catch { return false; }
 }
+async function waitForAgent(pluginToken) {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    if (await agentIsHealthy(pluginToken)) return true;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error("The local agent did not start. Check that another Bridge instance is not using port 32145.");
+}
 
 function startAgent({ pluginToken, bootstrapSecret, deviceId, pairingCode }) {
   if (agentProcess && agentProcess.exitCode === null) return;
@@ -230,10 +237,10 @@ ipcMain.handle("bridge:connect-studio", async () => {
   await writeDevice(device);
   await writeSecrets(secrets);
 
-  const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
-  const pairing = alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
-  await installPlugin(secrets.bootstrapSecret);
   const healthy = await agentIsHealthy(secrets.pluginToken);
+  const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
+  const pairing = healthy || alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
+  await installPlugin(secrets.bootstrapSecret);
   if (!healthy) {
     startAgent({
       pluginToken: secrets.pluginToken,
@@ -241,6 +248,7 @@ ipcMain.handle("bridge:connect-studio", async () => {
       deviceId: device.deviceId,
       pairingCode: pairing?.pairingCode
     });
+    await waitForAgent(secrets.pluginToken);
   }
   await writeDevice({ ...device, paired: true, pluginInstalledAt: new Date().toISOString() });
 
