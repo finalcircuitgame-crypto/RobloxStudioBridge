@@ -4,9 +4,9 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { db, logDiagnostic, readDiagnostics, requireMcp } from "./_lib/relay";
+import { db, logDiagnostic, readDiagnostics, requireMcp, resolveDeviceForUser } from "./_lib/relay";
 
-type RequestContext = { requestId: string; userAgent: string | null; origin: string | null; host: string | null; mcpMethod: string | null; clientName: string | null; clientVersion: string | null };
+type RequestContext = { userId: string; requestId: string; userAgent: string | null; origin: string | null; host: string | null; mcpMethod: string | null; clientName: string | null; clientVersion: string | null };
 
 function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
@@ -29,19 +29,19 @@ function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
 }
 
 async function callStudioInternal(tool: string, args: Record<string, unknown>, context: RequestContext): Promise<unknown> {
-  const deviceId = process.env.RSB_DEFAULT_DEVICE_ID;
-  if (!deviceId) throw new Error("RSB_DEFAULT_DEVICE_ID is not configured on the gateway.");
+  const deviceId = await resolveDeviceForUser(context.userId);
+  if (!deviceId) throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
   const id = randomUUID();
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + 45_000);
   const { error: insertError } = await db().from("bridge_requests").insert({
-    request_id: id, device_id: deviceId, tool_name: tool, args, status: "queued",
+    request_id: id, user_id: context.userId, device_id: deviceId, tool_name: tool, args, status: "queued",
     created_at: createdAt.toISOString(), expires_at: expiresAt.toISOString()
   });
   if (insertError) {
     await logDiagnostic("ERROR", "relay", "relay.request_enqueue_failed", "Could not queue a Studio request.", {
       tool, databaseError: insertError.message
-    });
+    }, context.userId);
     throw new Error("Could not queue the Studio request.");
   }
   const startedAt = Date.now();
@@ -53,7 +53,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
     args: summarizeArgs(args)
   };
   console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_queued", ...traceDetails }));
-  await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", traceDetails);
+  await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", traceDetails, context.userId);
   const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
     await delay(750);
@@ -69,7 +69,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
       if (data.status === "failed") throw new Error(data.error ?? "Studio operation failed.");
       const completedDetails = { ...traceDetails, durationMs: Date.now() - startedAt, outcome: "success" };
       console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_completed", ...completedDetails }));
-      await logDiagnostic("INFO", "mcp", "mcp.studio_request_completed", "Roblox Studio returned a successful tool result.", completedDetails);
+      await logDiagnostic("INFO", "mcp", "mcp.studio_request_completed", "Roblox Studio returned a successful tool result.", completedDetails, context.userId);
       return data.result;
     }
     if (new Date(data.expires_at).getTime() <= Date.now()) throw new Error("Studio request expired. Check that the Windows agent and Studio plugin are running.");
@@ -85,7 +85,7 @@ async function callStudio(tool: string, args: Record<string, unknown>, context: 
       tool, gatewayRequestId: context.requestId, clientName: context.clientName,
       clientVersion: context.clientVersion, userAgent: context.userAgent,
       args: summarizeArgs(args), outcome: "failure"
-    });
+    }, context.userId);
     throw error;
   }
 }
@@ -95,7 +95,7 @@ function registerTools(server: McpServer, context: RequestContext): void {
     limit: z.number().int().min(1).max(100).default(50)
   }, async (args) => {
     try {
-      const logs = await readDiagnostics(args.limit);
+      const logs = await readDiagnostics(args.limit, context.userId);
       return { content: [{ type: "text", text: JSON.stringify({ count: logs.length, logs }, null, 2) }] };
     } catch (error) {
       return {
@@ -199,7 +199,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     stage = "oauth_validation";
     trace("oauth_validation_started");
-    if (!(await requireMcp(req, res))) {
+    const userId = await requireMcp(req, res);
+    if (!userId) {
       stage = "oauth_rejected";
       trace("oauth_validation_rejected", { statusCode: res.statusCode });
       return;
@@ -219,6 +220,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const body = req.body && typeof req.body === "object" ? req.body as Record<string, any> : {};
     const clientInfo = body.params?.clientInfo ?? body.params?.client_info ?? null;
     const context: RequestContext = {
+      userId,
       requestId,
       userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
       origin: typeof req.headers.origin === "string" ? req.headers.origin : null,
