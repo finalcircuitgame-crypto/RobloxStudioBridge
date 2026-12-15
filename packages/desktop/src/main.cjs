@@ -108,6 +108,10 @@ async function stopExistingAgent(pluginToken) {
       signal: AbortSignal.timeout(1500)
     });
   } catch { /* The old agent may already be stopped. */ }
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (!(await agentIsHealthy(pluginToken))) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
   agentProcess = null;
 }
 
