@@ -17,6 +17,34 @@ local MAX_LOG_LINES = 200
 local MAX_TREE_DEPTH = 8
 local MAX_SCRIPT_BYTES = 200000
 local HEARTBEAT_INTERVAL = 4
+-- Replaced by the Windows installer in the user's local plugin copy.
+local BOOTSTRAP_SECRET = "__RSB_BOOTSTRAP_SECRET__"
+
+local function loadInitialToken(): string
+    local saved = tostring(plugin:GetSetting("RSB_TOKEN") or "")
+    if #saved >= 32 then
+        return saved
+    end
+    if #BOOTSTRAP_SECRET < 32 then
+        return ""
+    end
+    local ok, response = pcall(function()
+        return HttpService:GetAsync(BASE_URL .. "/plugin/bootstrap?secret=" .. HttpService:UrlEncode(BOOTSTRAP_SECRET))
+    end)
+    if not ok then
+        return ""
+    end
+    local decodedOk, payload = pcall(function()
+        return HttpService:JSONDecode(response)
+    end)
+    if decodedOk and type(payload) == "table" and type(payload.token) == "string" and #payload.token >= 32 then
+        plugin:SetSetting("RSB_TOKEN", payload.token)
+        return payload.token
+    end
+    return ""
+end
+
+local initialToken = loadInitialToken()
 
 local toolbar = plugin:CreateToolbar("RobloxStudioBridge")
 local toggleButton = toolbar:CreateButton(
@@ -181,7 +209,7 @@ local tokenBox = make("TextBox", {
     Name = "AgentToken",
     ClearTextOnFocus = false,
     PlaceholderText = "Local agent token · 32+ characters",
-    Text = tostring(plugin:GetSetting("RSB_TOKEN") or ""),
+    Text = initialToken == "" and "" or "A local token was installed automatically.",
     Size = UDim2.new(1, 0, 0, 40),
     BackgroundColor3 = Color3.fromRGB(29, 34, 45),
     TextColor3 = Color3.fromRGB(239, 243, 250),
@@ -189,12 +217,13 @@ local tokenBox = make("TextBox", {
     Font = Enum.Font.Code,
     TextSize = 12
 }, root) :: TextBox
+tokenBox.Visible = initialToken == ""
 round(tokenBox, 9)
 outline(tokenBox, Color3.fromRGB(65, 78, 101), 0.35)
 
 local saveButton = make("TextButton", {
     Name = "ConnectButton",
-    Text = "SAVE TOKEN  ·  CONNECT",
+    Text = initialToken ~= "" and "CONNECT" or "SAVE TOKEN  ·  CONNECT",
     Size = UDim2.new(1, 0, 0, 38),
     BackgroundColor3 = Color3.fromRGB(69, 111, 204),
     TextColor3 = Color3.new(1, 1, 1),
@@ -301,7 +330,7 @@ end
 
 local connected = false
 
-local token = tostring(plugin:GetSetting("RSB_TOKEN") or "")
+local token = initialToken
 -- A runtime GUID distinguishes Studio windows even when they open the same place.
 local studioId = HttpService:GenerateGUID(false)
 local lastHelloAt = 0
@@ -887,7 +916,7 @@ local function checkAgentHealth()
 end
 
 saveButton.MouseButton1Click:Connect(function()
-    token = tokenBox.Text
+    token = initialToken ~= "" and initialToken or tokenBox.Text
     if #token < 32 then
         setStatus("TOKEN TOO SHORT", false, "The local agent token must contain at least 32 characters.")
         addDiagnostic("Authentication token rejected: fewer than 32 characters.")
@@ -895,6 +924,7 @@ saveButton.MouseButton1Click:Connect(function()
     end
 
     plugin:SetSetting("RSB_TOKEN", token)
+    initialToken = token
     connected = false
     local ok, result = sendHello()
     if ok then

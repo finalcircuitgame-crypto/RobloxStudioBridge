@@ -3,11 +3,12 @@ import { db, methodNotAllowed, requireMcp } from "../../../_lib/relay";
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "GET") return methodNotAllowed(res, ["GET"]);
-  if (!requireMcp(req, res)) return;
+  const userId = await requireMcp(req, res);
+  if (!userId) return;
   const id = typeof req.query.id === "string" ? req.query.id : "";
   if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: "Invalid request ID" });
   const { data, error } = await db().from("bridge_requests")
-    .select("status,result,error,expires_at,result_read_at").eq("request_id", id).maybeSingle();
+    .select("status,result,error,expires_at,result_read_at").eq("request_id", id).eq("user_id", userId).maybeSingle();
   if (error) {
     console.error("result lookup failed", error.message);
     return res.status(503).json({ error: "Result service unavailable" });
@@ -19,7 +20,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   if (data.result_read_at) return res.status(410).json({ error: "Result already collected" });
   const { error: markError } = await db().from("bridge_requests")
-    .update({ result_read_at: new Date().toISOString() }).eq("request_id", id).is("result_read_at", null);
+    .update({ result_read_at: new Date().toISOString() }).eq("request_id", id).eq("user_id", userId).is("result_read_at", null);
   if (markError) {
     console.error("result acknowledgement failed", markError.message);
     return res.status(503).json({ error: "Could not acknowledge result" });

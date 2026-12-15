@@ -1,0 +1,41 @@
+name: Build Windows onboarding installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/one-click-windows-onboarding
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Build and type-check workspaces
+        run: npm run build
+      - name: Package Windows installer
+        run: npm --workspace @rsb/desktop run dist
+      - name: Publish installer to a draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-beta.1
+          name: Roblox Studio Bridge 0.1.0-beta.1
+          body: |
+            First beta build of the one-click Windows onboarding app.
+
+            This is a draft prerelease for testing. Do not use it with production accounts until the onboarding flow has been validated.
+          draft: true
+          prerelease: true
+          files: packages/desktop/release/*.exe
+          fail_on_unmatched_files: true

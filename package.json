@@ -13,7 +13,10 @@
     "dev:agent": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs watch packages/local-agent/src/index.ts",
     "dev:mcp": "npm --workspace @rsb/mcp-server run dev",
     "dev:relay": "vercel dev",
-    "typecheck:relay": "tsc -p tsconfig.relay.json"
+    "typecheck:relay": "tsc -p tsconfig.relay.json",
+    "build:agent": "npm --workspace @rsb/local-agent run build",
+    "build:desktop": "npm run build:agent && npm --workspace @rsb/desktop run dist",
+    "dev:desktop": "npm --workspace @rsb/desktop run start"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4"

@@ -37,12 +37,11 @@ Keep all secrets in Vercel environment variables; never commit them or paste the
 - `SUPABASE_URL`: Supabase project URL.
 - `SUPABASE_SERVICE_ROLE_KEY`: service-role secret; server-side only.
 - `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`: public client key used by the browser sign-in/consent pages.
-- `RSB_ALLOWED_USER_ID`: the one Supabase Auth user UUID allowed to operate this Studio bridge.
-- `RSB_DEFAULT_DEVICE_ID`: paired device ID, e.g. `dev-pc`.
+- `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`: public key used by the sign-in and desktop onboarding clients.
 - `RSB_MCP_ALLOWED_HOSTS`: public gateway hostname, e.g. `roblox-studio-bridge.vercel.app`.
 - `PUBLIC_GATEWAY_URL`: optional public origin; defaults to `https://roblox-studio-bridge.vercel.app`.
 
-The browser key is designed to be public. The service-role key is not. The MCP gateway verifies every Supabase access token with Supabase Auth and then checks the authenticated user UUID against `RSB_ALLOWED_USER_ID`; other Supabase accounts cannot control the bridge.
+The publishable/anon key is designed to be public. The service-role key is not. The MCP gateway verifies every Supabase access token with Supabase Auth and routes requests only to devices owned by that authenticated user. Device ownership is enforced server-side; clients cannot choose another account's device.
 
 ### Supabase Auth dashboard
 
@@ -54,9 +53,44 @@ The browser key is designed to be public. The service-role key is not. The MCP g
 6. Ensure the project uses an asymmetric JWT signing key (ES256 or RS256) for OAuth/OIDC compatibility.
 7. Add the Vercel deployment URL to the allowed redirect URLs if your Auth settings require it.
 
-Create your account at `/login`, then copy your user UUID from Supabase Authentication > Users into Vercel as `RSB_ALLOWED_USER_ID`. Do not send your password, access token, or service-role key to anyone. Redeploy after changing environment variables.
+Create an account at `/login` or through the Windows onboarding app. No user UUID needs to be copied into Vercel. Do not send your password, access token, or service-role key to anyone.
 
 Email confirmation may be required depending on your Supabase Auth settings. If so, confirm the email, then sign in.
+
+## Windows onboarding app
+
+The Windows desktop app is in `packages/desktop`. It provides email/password sign-up and sign-in, securely stores the Supabase session and local device secrets with Windows-backed encryption, requests an account-owned pairing code, installs the Studio plugin into the current Windows user's Roblox Plugins folder, and starts the bundled local agent without requiring a separate Node.js installation.
+
+Developer build requirements:
+- Node.js 22 and npm.
+- Windows x64 for producing the NSIS installer.
+- The desktop app uses only the public Supabase publishable key from `packages/desktop/src/config.cjs`. Never add the service-role key to the desktop app.
+
+Build locally on Windows:
+
+```powershell
+npm install
+npm run build
+npm --workspace @rsb/desktop run dist
+```
+
+The installer is generated in `packages/desktop/release`. GitHub Actions also builds the installer on pushes to the onboarding branch and uploads it as a 14-day workflow artifact.
+
+The plugin token is bootstrapped over loopback using a random secret injected into the local plugin copy. The local agent remains bound to `127.0.0.1`; the bootstrap endpoint requires that secret and a loopback peer. The plugin then stores its token in its own local plugin settings. The user still needs to open/restart Studio and approve its local HTTP request prompt if Studio displays one.
+
+The ChatGPT connection remains an explicit OAuth step. The desktop app opens ChatGPT and copies the MCP URL, but the user must add the server and approve the OAuth consent screen themselves.
+
+## Multi-account device onboarding
+
+The multi-account backend uses account-owned device records and short-lived, single-use pairing codes.
+
+- `POST /api/v1/pairing-codes` requires a Supabase access token and a unique `deviceId`; it returns a pairing code valid for 10 minutes.
+- `POST /api/v1/pair` consumes that code and returns a new per-device agent token. Only the SHA-256 hash of the pairing code and agent token is stored server-side.
+- Each MCP request is associated with the authenticated account and routed to that account's paired device. Request results and diagnostics are filtered by account.
+- The gateway temporarily supports adopting the existing unowned device for the legacy account when both `RSB_ALLOWED_USER_ID` and `RSB_DEFAULT_DEVICE_ID` remain configured. Remove those variables only after the old installation has been adopted and tested.
+- The bridge database remains service-role-only; desktop clients never receive the service-role key.
+
+Apply `supabase/migrations/20261215000000_multi_user_device_ownership.sql` before deploying the matching gateway changes. See [multi-user backend deployment notes](docs/multi-user-backend.md).
 
 ## Relay setup
 

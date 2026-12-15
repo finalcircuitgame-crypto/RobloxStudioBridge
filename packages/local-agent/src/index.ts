@@ -15,6 +15,7 @@ import {
 const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
 const TOKEN = process.env.RSB_TOKEN ?? "";
+const PLUGIN_BOOTSTRAP_SECRET = process.env.RSB_PLUGIN_BOOTSTRAP_SECRET ?? "";
 const REQUEST_TTL_MS = 30_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_COMPLETED = 500;
@@ -320,11 +321,32 @@ function pruneExpired(): void {
 }
 
 const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
+
+  // The installer injects a random one-device bootstrap secret into the
+  // installed Studio plugin. This lets the plugin obtain its local token
+  // without asking the user to copy/paste it. The listener remains loopback-only.
+  if (req.method === "GET" && url.pathname === "/plugin/bootstrap") {
+    const supplied = url.searchParams.get("secret") ?? "";
+    const remoteAddress = req.socket.remoteAddress ?? "";
+    const loopback = remoteAddress === "127.0.0.1" || remoteAddress === "::1" || remoteAddress === "::ffff:127.0.0.1";
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(PLUGIN_BOOTSTRAP_SECRET);
+    const valid = PLUGIN_BOOTSTRAP_SECRET.length >= 32 && a.length === b.length && timingSafeEqual(a, b);
+    if (!loopback || !valid) return send(res, 404, { error: "Not found" });
+    return send(res, 200, { token: TOKEN });
+  }
+
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
 
-  const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
   try {
     pruneExpired();
+
+    if (req.method === "POST" && url.pathname === "/shutdown") {
+      send(res, 200, { ok: true });
+      setTimeout(() => server.close(() => process.exit(0)), 100);
+      return;
+    }
 
     if (req.method === "GET" && url.pathname === "/health") {
       return send(res, 200, {
@@ -333,6 +355,8 @@ const server = createServer(async (req, res) => {
         studioConnected: getStudioSessions().sessions.length > 0,
       studioSessions: getStudioSessions().sessions.length,
       selectedStudioId,
+      relayState: remoteState,
+      relayError: remoteLastError,
         queuedRequests: pending.size,
         inFlightRequests: inFlight.size
       });
@@ -521,6 +545,8 @@ const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
 const DEVICE_ID = process.env.RSB_DEVICE_ID;
 let AGENT_TOKEN = process.env.RSB_AGENT_TOKEN;
 const PAIRING_CODE = process.env.RSB_PAIRING_CODE;
+let remoteState: "disabled" | "pairing" | "connected" | "reconnecting" = RELAY_URL ? "pairing" : "disabled";
+let remoteLastError: string | null = null;
 const remoteConfigCount = [RELAY_URL, DEVICE_ID].filter(Boolean).length;
 if (remoteConfigCount !== 0 && remoteConfigCount !== 2) {
   throw new Error("Remote mode requires RSB_RELAY_URL and RSB_DEVICE_ID together.");
@@ -640,12 +666,18 @@ async function runRemoteWorker(): Promise<void> {
   if (!RELAY_URL || !DEVICE_ID) return;
 
   const tokenDirectory = join(homedir(), ".roblox-studio-bridge");
-  const tokenFile = join(tokenDirectory, "agent-token");
+  const tokenFile = join(tokenDirectory, `agent-token-${DEVICE_ID ?? "default"}`);
+  const legacyTokenFile = join(tokenDirectory, "agent-token");
   if (!AGENT_TOKEN) {
     try {
       AGENT_TOKEN = (await readFile(tokenFile, "utf8")).trim();
     } catch {
-      // First pairing: no local token file exists yet.
+      // Existing installations used one shared filename. Only reuse it for
+      // the explicitly configured legacy device during the migration window.
+      if (DEVICE_ID && DEVICE_ID === process.env.RSB_DEFAULT_DEVICE_ID) {
+        try { AGENT_TOKEN = (await readFile(legacyTokenFile, "utf8")).trim(); }
+        catch { /* First pairing for this device. */ }
+      }
     }
   }
   if (!AGENT_TOKEN && PAIRING_CODE) {
@@ -671,6 +703,8 @@ async function runRemoteWorker(): Promise<void> {
   if (!AGENT_TOKEN) {
     throw new Error("Remote mode needs RSB_AGENT_TOKEN or RSB_PAIRING_CODE for first-time pairing.");
   }
+  remoteState = "connected";
+  remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
   while (true) {
     try {
@@ -684,10 +718,14 @@ async function runRemoteWorker(): Promise<void> {
         continue;
       }
       if (!response.ok) {
-        console.error(`Relay poll failed: HTTP ${response.status}`);
+        remoteState = "reconnecting";
+        remoteLastError = `Relay poll failed: HTTP ${response.status}`;
+        console.error(remoteLastError);
         await wait(1_000);
         continue;
       }
+      remoteState = "connected";
+      remoteLastError = null;
 
       const job = await response.json() as BridgeRequest;
       if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
@@ -709,5 +747,15 @@ async function runRemoteWorker(): Promise<void> {
   }
 }
 if (RELAY_URL) {
-  void runRemoteWorker();
+  const startWorker = async (): Promise<void> => {
+    try {
+      await runRemoteWorker();
+    } catch (error) {
+      remoteState = "reconnecting";
+      remoteLastError = error instanceof Error ? error.message : "Remote pairing failed.";
+      console.error("Remote relay worker could not start:", remoteLastError);
+      setTimeout(() => void startWorker(), 5_000);
+    }
+  };
+  void startWorker();
 }

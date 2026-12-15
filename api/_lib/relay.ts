@@ -49,10 +49,11 @@ export async function logDiagnostic(
   }
 }
 
-export async function readDiagnostics(limit = 50) {
+export async function readDiagnostics(userId: string, limit = 50) {
   const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
   const { data, error } = await db().from("bridge_diagnostics")
     .select("id,created_at,level,component,event,message,details")
+    .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(boundedLimit);
   if (error) throw new Error("Could not read bridge diagnostics.");
@@ -71,29 +72,17 @@ export function secureEqual(a: string, b: string): boolean {
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(new Uint8Array(left), new Uint8Array(right));
 }
-export async function requireMcp(req: VercelRequest, res: VercelResponse): Promise<boolean> {
+export async function requireMcp(req: VercelRequest, res: VercelResponse): Promise<string | null> {
   const token = bearer(req);
-  const allowedUserId = process.env.RSB_ALLOWED_USER_ID;
   if (!token) {
     await logDiagnostic("WARN", "oauth", "oauth.missing_access_token", "MCP request arrived without an OAuth access token.", { method: req.method, path: req.url?.split("?")[0] });
     const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(new RegExp("/+$"), "");
     res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
     res.status(401).json({ error: "OAuth access token required" });
-    return false;
-  }
-  if (!allowedUserId) {
-    await logDiagnostic("ERROR", "config", "oauth.allowlist_not_configured", "RSB_ALLOWED_USER_ID is not configured.");
-    res.status(503).json({ error: "RSB_ALLOWED_USER_ID is not configured." });
-    return false;
+    return null;
   }
   try {
     const authStartedAt = Date.now();
-    console.info("[RSB:OAuth]", JSON.stringify({
-      event: "access_token_validation_started",
-      method: req.method,
-      path: req.url?.split("?")[0],
-      tokenPresent: true
-    }));
     const { data, error } = await db().auth.getUser(token);
     console.info("[RSB:OAuth]", JSON.stringify({
       event: "access_token_validation_completed",
@@ -101,25 +90,60 @@ export async function requireMcp(req: VercelRequest, res: VercelResponse): Promi
       userPresent: Boolean(data.user),
       authError: Boolean(error)
     }));
-    if (error || !data.user || data.user.id !== allowedUserId) {
-      await logDiagnostic("WARN", "oauth", "oauth.access_token_rejected", "OAuth access token was invalid or the account was not allowlisted.", {
+    if (error || !data.user) {
+      await logDiagnostic("WARN", "oauth", "oauth.access_token_rejected", "OAuth access token was invalid.", {
         authError: error?.message ?? null,
-        userPresent: Boolean(data.user),
-        allowlistedUserMatched: Boolean(data.user && data.user.id === allowedUserId)
+        userPresent: Boolean(data.user)
       });
       const origin = (process.env.PUBLIC_GATEWAY_URL ?? "https://roblox-studio-bridge.vercel.app").replace(new RegExp("/+$"), "");
       res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/api/mcp/oauth-protected-resource"`);
       res.status(401).json({ error: "Unauthorized" });
-      return false;
+      return null;
     }
-    return true;
+    return data.user.id;
   } catch (error) {
     await logDiagnostic("ERROR", "oauth", "oauth.auth_service_unavailable", "Supabase Auth could not validate the MCP access token.", {
       error: error instanceof Error ? error.message : "Unknown authentication error"
     });
     res.status(503).json({ error: "Authentication service unavailable." });
-    return false;
+    return null;
   }
+}
+
+export async function resolveDeviceForUser(userId: string): Promise<string | null> {
+  const { data, error } = await db().from("bridge_devices")
+    .select("device_id")
+    .eq("user_id", userId)
+    .eq("disabled", false)
+    .order("last_seen_at", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error("Could not look up the account's paired devices.");
+  if (data?.device_id) return data.device_id as string;
+
+  // Temporary migration bridge: claim the existing unowned device only for the
+  // one legacy account explicitly configured by the operator.
+  const legacyUserId = process.env.RSB_ALLOWED_USER_ID;
+  const legacyDeviceId = process.env.RSB_DEFAULT_DEVICE_ID;
+  if (!legacyUserId || !legacyDeviceId || legacyUserId !== userId) return null;
+
+  const { data: legacy, error: legacyError } = await db().from("bridge_devices")
+    .select("device_id")
+    .eq("device_id", legacyDeviceId)
+    .is("user_id", null)
+    .eq("disabled", false)
+    .maybeSingle();
+  if (legacyError) throw new Error("Could not look up the legacy paired device.");
+  if (!legacy) return null;
+
+  const { data: claimed, error: claimError } = await db().from("bridge_devices")
+    .update({ user_id: userId })
+    .eq("device_id", legacyDeviceId)
+    .is("user_id", null)
+    .select("device_id")
+    .maybeSingle();
+  if (claimError) throw new Error("Could not assign the existing device to its account.");
+  return claimed?.device_id as string | undefined ?? null;
 }
 export async function requireAgent(req: VercelRequest, res: VercelResponse): Promise<{ deviceId: string } | null> {
   const token = bearer(req);

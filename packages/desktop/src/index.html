@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roblox Studio Bridge</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, "Segoe UI", sans-serif; background:#10131b; color:#e9edf6; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:34px; background:radial-gradient(circle at 85% 0%,#202d4a 0,transparent 38%),#10131b; }
+    main { max-width:650px; margin:0 auto; }
+    .brand { color:#8faef5; font-size:11px; font-weight:800; letter-spacing:.18em; }
+    h1 { font-size:30px; margin:12px 0 6px; }
+    .sub { color:#aab5c9; line-height:1.5; margin:0 0 26px; }
+    .panel { background:#191f2b; border:1px solid #30394b; border-radius:16px; padding:22px; margin:16px 0; }
+    h2 { font-size:15px; margin:0 0 14px; }
+    label { display:block; font-size:12px; color:#aebbd1; margin:12px 0 6px; }
+    input { width:100%; padding:12px 13px; border-radius:9px; border:1px solid #39465c; background:#111722; color:#f4f6fb; outline:none; }
+    input:focus { border-color:#7799e8; }
+    button { border:0; border-radius:9px; padding:11px 15px; color:white; background:#5278d5; font-weight:700; cursor:pointer; margin:8px 8px 0 0; }
+    button.secondary { background:#303b50; }
+    button:disabled { opacity:.5; cursor:wait; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; }
+    .status { font-size:13px; color:#9eabc1; line-height:1.5; white-space:pre-wrap; }
+    .good { color:#8ee0b2; }
+    .warn { color:#f0c47d; }
+    .url { font-family:Consolas,monospace; word-break:break-all; color:#c4d3f6; font-size:12px; }
+    .small { font-size:11px; color:#7f8ca3; line-height:1.5; }
+    #message { min-height:20px; margin-top:10px; color:#f0c47d; font-size:12px; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand">FINAL CIRCUIT / DEVELOPER TOOLS</div>
+  <h1>Roblox Studio Bridge</h1>
+  <p class="sub">Connect your own Roblox Studio installation to ChatGPT. No Git, Node.js, npm, or manual environment setup required.</p>
+
+  <section class="panel">
+    <h2>1 · Your account</h2>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="Your password">
+    <div class="row">
+      <button id="signIn">Sign in</button>
+      <button id="signUp" class="secondary">Create account</button>
+      <button id="signOut" class="secondary">Sign out</button>
+    </div>
+    <div id="accountStatus" class="status">Not signed in.</div>
+  </section>
+
+  <section class="panel">
+    <h2>2 · Connect Roblox Studio</h2>
+    <p class="status">The app installs the plugin, creates your device credentials, pairs your account, and starts the local agent. The agent only listens on this PC.</p>
+    <button id="connectStudio">Install and connect automatically</button>
+    <button id="importLegacy" class="secondary">Use my existing setup (.env)</button>
+    <div class="small">Already running the older Bridge? Import its existing .env file instead. This mode reuses your local token and does not replace your Studio plugin.</div>
+    <div id="studioStatus" class="status">Not connected yet.</div>
+  </section>
+
+  <section class="panel">
+    <h2>3 · Connect ChatGPT</h2>
+    <p class="status">Add this MCP server in ChatGPT, then approve the OAuth consent screen in your browser.</p>
+    <div class="url" id="mcpUrl">https://roblox-studio-bridge.vercel.app/api/mcp</div>
+    <div class="row">
+      <button id="copyUrl" class="secondary">Copy MCP URL</button>
+      <button id="openChatGPT">Open ChatGPT</button>
+    </div>
+    <p class="small">ChatGPT's OAuth approval is intentionally explicit. This app cannot approve access on your behalf.</p>
+  </section>
+
+  <div id="message" role="status" aria-live="polite"></div>
+</main>
+<script src="./renderer.js"></script>
+</body>
+</html>
