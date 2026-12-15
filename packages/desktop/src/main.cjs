@@ -67,7 +67,7 @@ async function writeSecrets(secrets) {
 
 function agentEntryPath() {
   if (app.isPackaged) return path.join(process.resourcesPath, "agent", "packages", "local-agent", "src", "index.js");
-  return path.resolve(__dirname, "../../../dist/packages/local-agent/src/index.js");
+  return path.resolve(__dirname, "../../local-agent/dist/packages/local-agent/src/index.js");
 }
 function pluginSourcePath() {
   if (app.isPackaged) return path.join(process.resourcesPath, "RobloxStudioBridge.plugin.lua");
