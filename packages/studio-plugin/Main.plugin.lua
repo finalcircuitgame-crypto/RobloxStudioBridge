@@ -215,7 +215,7 @@ local infoLabel = make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, root) :: TextLabel
 
-local sessionCard = card("StudioSession", 64)
+local sessionCard = card("StudioSession", 104)
 make("TextLabel", {
     BackgroundTransparency = 1,
     Position = UDim2.fromOffset(13, 9),
@@ -239,6 +239,19 @@ local sessionLabel = make("TextLabel", {
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left
 }, sessionCard) :: TextLabel
+
+local selectSessionButton = make("TextButton", {
+    Name = "SelectThisStudio",
+    Text = "USE THIS STUDIO WINDOW",
+    Position = UDim2.fromOffset(13, 61),
+    Size = UDim2.new(1, -26, 0, 30),
+    BackgroundColor3 = Color3.fromRGB(69, 111, 204),
+    TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 10,
+    AutoButtonColor = true
+}, sessionCard) :: TextButton
+round(selectSessionButton, 8)
 
 local diagnosticsCard = card("Diagnostics", 154)
 make("TextLabel", {
@@ -838,6 +851,20 @@ local function sendHello()
         jobId = game.JobId
     })
 end
+
+selectSessionButton.Activated:Connect(function()
+    if not connected or token == "" then
+        addDiagnostic("WARN  Connect the local agent before selecting this Studio window.")
+        return
+    end
+    local ok, result = request("POST", "/v1/plugin/select-session", { studioId = studioId })
+    if ok and type(result) == "table" and result.ok then
+        addDiagnostic("OUTPUT  This Studio window is now selected for MCP commands.")
+        setStatus("THIS STUDIO WINDOW SELECTED", true, "Subsequent MCP commands will be routed to this window.")
+    else
+        addDiagnostic("ERROR  Could not select this Studio window: " .. tostring(result))
+    end
+end)
 
 local function updateSessionDetails(health: any)
     local count = tonumber(health and health.studioSessions) or 0
