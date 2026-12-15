@@ -264,7 +264,7 @@ ipcMain.handle("bridge:import-legacy", async () => {
   const picked = await dialog.showOpenDialog(mainWindow, {
     title: "Select your existing RobloxStudioBridge .env file",
     properties: ["openFile"],
-    filters: [{ name: "Environment file", extensions: ["env"] }, { name: "All files", extensions: ["*"] }]
+    filters: [{ name: "All files", extensions: ["*"] }]
   });
   if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
   const envPath = picked.filePaths[0];
