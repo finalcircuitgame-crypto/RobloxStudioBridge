@@ -229,12 +229,6 @@ ipcMain.handle("bridge:connect-studio", async () => {
   device = { ...device, userId: session.user.id };
   await writeDevice(device);
   await writeSecrets(secrets);
-  /* secrets loaded or generated above; keep them stable for this Windows profile. */
-
-    pluginToken: randomBytes(32).toString("base64url"),
-    bootstrapSecret: randomBytes(32).toString("base64url")
-  };
-  await writeSecrets(secrets);
 
   const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
   const pairing = alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
