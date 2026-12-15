@@ -342,6 +342,12 @@ const server = createServer(async (req, res) => {
   try {
     pruneExpired();
 
+    if (req.method === "POST" && url.pathname === "/shutdown") {
+      send(res, 200, { ok: true });
+      setTimeout(() => server.close(() => process.exit(0)), 100);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/health") {
       return send(res, 200, {
         ok: true,
