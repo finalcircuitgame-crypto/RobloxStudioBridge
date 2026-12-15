@@ -1,0 +1,246 @@
+const { app, BrowserWindow, ipcMain, safeStorage, shell, clipboard } = require("electron");
+const { createClient } = require("@supabase/supabase-js");
+const { spawn } = require("node:child_process");
+const { randomBytes, randomUUID } = require("node:crypto");
+const { promises: fs } = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const config = require("./config.cjs");
+
+let mainWindow;
+let supabase;
+let agentProcess = null;
+let agentLogs = [];
+
+const sessionPath = () => path.join(app.getPath("userData"), "auth-session.enc");
+const devicePath = () => path.join(app.getPath("userData"), "device.json");
+const secretsPath = () => path.join(app.getPath("userData"), "device-secrets.enc");
+const agentTokenPath = () => path.join(os.homedir(), ".roblox-studio-bridge", "agent-token");
+const pluginPath = () => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Roblox", "Plugins", "RobloxStudioBridge.lua");
+
+const secureAuthStorage = {
+  async getItem() {
+    try {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure storage is unavailable.");
+      const encrypted = await fs.readFile(sessionPath(), "utf8");
+      return safeStorage.decryptString(Buffer.from(encrypted, "base64"));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  },
+  async setItem(_key, value) {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure storage is unavailable.");
+    await fs.mkdir(path.dirname(sessionPath()), { recursive: true });
+    const encrypted = safeStorage.encryptString(value);
+    await fs.writeFile(sessionPath(), encrypted.toString("base64"), { mode: 0o600 });
+  },
+  async removeItem() {
+    await fs.rm(sessionPath(), { force: true });
+  }
+};
+
+async function readDevice() {
+  try { return JSON.parse(await fs.readFile(devicePath(), "utf8")); }
+  catch { return { deviceId: randomUUID() }; }
+}
+async function writeDevice(device) {
+  await fs.mkdir(path.dirname(devicePath()), { recursive: true });
+  await fs.writeFile(devicePath(), JSON.stringify(device, null, 2), { mode: 0o600 });
+}
+async function readSecrets() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure storage is unavailable.");
+    const encrypted = await fs.readFile(secretsPath(), "utf8");
+    return JSON.parse(safeStorage.decryptString(Buffer.from(encrypted, "base64")));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+async function writeSecrets(secrets) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure storage is unavailable.");
+  await fs.mkdir(path.dirname(secretsPath()), { recursive: true });
+  const encrypted = safeStorage.encryptString(JSON.stringify(secrets));
+  await fs.writeFile(secretsPath(), encrypted.toString("base64"), { mode: 0o600 });
+}
+
+function agentEntryPath() {
+  if (app.isPackaged) return path.join(process.resourcesPath, "agent", "packages", "local-agent", "src", "index.js");
+  return path.resolve(__dirname, "../../../dist/packages/local-agent/src/index.js");
+}
+function pluginSourcePath() {
+  if (app.isPackaged) return path.join(process.resourcesPath, "RobloxStudioBridge.plugin.lua");
+  return path.resolve(__dirname, "../../studio-plugin/Main.plugin.lua");
+}
+async function installPlugin(bootstrapSecret) {
+  const source = await fs.readFile(pluginSourcePath(), "utf8");
+  if (!source.includes("__RSB_BOOTSTRAP_SECRET__")) throw new Error("The bundled Studio plugin is missing its bootstrap placeholder.");
+  const installed = source.replace("__RSB_BOOTSTRAP_SECRET__", bootstrapSecret);
+  const target = pluginPath();
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, installed, "utf8");
+  return target;
+}
+
+async function getSession() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  return data.session;
+}
+
+async function issuePairingCode(accessToken, deviceId) {
+  const response = await fetch(new URL("/api/v1/pairing-codes", config.relayUrl), {
+    method: "POST",
+    headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ deviceId })
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "Could not create a device pairing code.");
+  return body;
+}
+
+async function agentIsHealthy(pluginToken) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${config.localAgentPort}/health`, {
+      headers: { authorization: `Bearer ${pluginToken}` },
+      signal: AbortSignal.timeout(1200)
+    });
+    return response.ok;
+  } catch { return false; }
+}
+
+function startAgent({ pluginToken, bootstrapSecret, deviceId, pairingCode }) {
+  if (agentProcess && agentProcess.exitCode === null) return;
+  const entry = agentEntryPath();
+  const child = spawn(process.execPath, [entry], {
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      RSB_HOST: "127.0.0.1",
+      RSB_PORT: String(config.localAgentPort),
+      RSB_TOKEN: pluginToken,
+      RSB_PLUGIN_BOOTSTRAP_SECRET: bootstrapSecret,
+      RSB_RELAY_URL: config.relayUrl,
+      RSB_DEVICE_ID: deviceId,
+      ...(pairingCode ? { RSB_PAIRING_CODE: pairingCode } : {})
+    }
+  });
+  child.once("error", error => {
+    agentLogs.push(`Agent failed to start: ${error.message}`);
+    agentLogs = agentLogs.slice(-30);
+  });
+  child.once("exit", (code) => {
+    if (agentProcess === child) agentProcess = null;
+    agentLogs.push(`Agent stopped (exit ${code}).`);
+    agentLogs = agentLogs.slice(-30);
+  });
+  child.unref();
+  agentProcess = child;
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 760,
+    height: 660,
+    minWidth: 680,
+    minHeight: 580,
+    backgroundColor: "#10131b",
+    title: "Roblox Studio Bridge",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  mainWindow.loadFile(path.join(__dirname, "index.html"));
+}
+
+app.whenReady().then(async () => {
+  if (!safeStorage.isEncryptionAvailable()) {
+    app.quit();
+    return;
+  }
+  supabase = createClient(config.supabaseUrl, config.supabasePublishableKey, {
+    auth: { storage: secureAuthStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+  });
+  createWindow();
+  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+ipcMain.handle("auth:sign-up", async (_event, { email, password }) => {
+  const { data, error } = await supabase.auth.signUp({ email: String(email).trim(), password: String(password) });
+  if (error) throw new Error(error.message);
+  return { confirmationRequired: !data.session, email: data.user?.email ?? email };
+});
+ipcMain.handle("auth:sign-in", async (_event, { email, password }) => {
+  const { data, error } = await supabase.auth.signInWithPassword({ email: String(email).trim(), password: String(password) });
+  if (error) throw new Error(error.message);
+  return { email: data.user.email };
+});
+ipcMain.handle("auth:sign-out", async () => {
+  const { error } = await supabase.auth.signOut();
+  if (error) throw new Error(error.message);
+  return { signedOut: true };
+});
+
+ipcMain.handle("bridge:get-status", async () => {
+  const session = await getSession();
+  const device = await readDevice();
+  const secrets = await readSecrets();
+  const healthy = secrets ? await agentIsHealthy(secrets.pluginToken) : false;
+  return {
+    signedIn: Boolean(session),
+    email: session?.user?.email ?? null,
+    deviceId: device.deviceId,
+    agentHealthy: healthy,
+    pluginInstalled: await fs.access(pluginPath()).then(() => true).catch(() => false),
+    agentLogs: agentLogs.slice(-8)
+  };
+});
+
+ipcMain.handle("bridge:connect-studio", async () => {
+  const session = await getSession();
+  if (!session) throw new Error("Sign in before connecting Roblox Studio.");
+  const device = await readDevice();
+  const secrets = await readSecrets() ?? {
+    pluginToken: randomBytes(32).toString("base64url"),
+    bootstrapSecret: randomBytes(32).toString("base64url")
+  };
+  await writeSecrets(secrets);
+
+  const alreadyPaired = await fs.access(agentTokenPath()).then(() => true).catch(() => false);
+  const pairing = alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
+  await installPlugin(secrets.bootstrapSecret);
+  startAgent({
+    pluginToken: secrets.pluginToken,
+    bootstrapSecret: secrets.bootstrapSecret,
+    deviceId: device.deviceId,
+    pairingCode: pairing?.pairingCode
+  });
+  await writeDevice({ ...device, paired: true, pluginInstalledAt: new Date().toISOString() });
+
+  return {
+    pluginPath: pluginPath(),
+    deviceId: device.deviceId,
+    agentStarted: true,
+    pairingExpiresAt: pairing?.expiresAt ?? null,
+    instruction: "Open or restart Roblox Studio. The installed plugin will securely retrieve its local token and connect automatically."
+  };
+});
+
+ipcMain.handle("bridge:connect-chatgpt", async () => {
+  await shell.openExternal("https://chatgpt.com/");
+  return { opened: true, mcpUrl: `${config.relayUrl}/api/mcp` };
+});
+ipcMain.handle("bridge:copy-mcp-url", async () => {
+  const url = `${config.relayUrl}/api/mcp`;
+  clipboard.writeText(url);
+  return { copied: true, url };
+});
+
+app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
