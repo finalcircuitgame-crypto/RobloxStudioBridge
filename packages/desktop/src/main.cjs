@@ -100,6 +100,17 @@ async function issuePairingCode(accessToken, deviceId) {
   return body;
 }
 
+async function stopExistingAgent(pluginToken) {
+  try {
+    await fetch(`http://127.0.0.1:${config.localAgentPort}/shutdown`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${pluginToken}` },
+      signal: AbortSignal.timeout(1500)
+    });
+  } catch { /* The old agent may already be stopped. */ }
+  agentProcess = null;
+}
+
 async function agentIsHealthy(pluginToken) {
   try {
     const response = await fetch(`http://127.0.0.1:${config.localAgentPort}/health`, {
@@ -207,12 +218,19 @@ ipcMain.handle("bridge:connect-studio", async () => {
   const session = await getSession();
   if (!session) throw new Error("Sign in before connecting Roblox Studio.");
   let device = await readDevice();
+  const secrets = await readSecrets() ?? {
+    pluginToken: randomBytes(32).toString("base64url"),
+    bootstrapSecret: randomBytes(32).toString("base64url")
+  };
   if (device.userId && device.userId !== session.user.id) {
+    await stopExistingAgent(secrets.pluginToken);
     device = { deviceId: randomUUID() };
   }
   device = { ...device, userId: session.user.id };
   await writeDevice(device);
-  const secrets = await readSecrets() ?? {
+  await writeSecrets(secrets);
+  /* secrets loaded or generated above; keep them stable for this Windows profile. */
+
     pluginToken: randomBytes(32).toString("base64url"),
     bootstrapSecret: randomBytes(32).toString("base64url")
   };
@@ -221,12 +239,15 @@ ipcMain.handle("bridge:connect-studio", async () => {
   const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
   const pairing = alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
   await installPlugin(secrets.bootstrapSecret);
-  startAgent({
-    pluginToken: secrets.pluginToken,
-    bootstrapSecret: secrets.bootstrapSecret,
-    deviceId: device.deviceId,
-    pairingCode: pairing?.pairingCode
-  });
+  const healthy = await agentIsHealthy(secrets.pluginToken);
+  if (!healthy) {
+    startAgent({
+      pluginToken: secrets.pluginToken,
+      bootstrapSecret: secrets.bootstrapSecret,
+      deviceId: device.deviceId,
+      pairingCode: pairing?.pairingCode
+    });
+  }
   await writeDevice({ ...device, paired: true, pluginInstalledAt: new Date().toISOString() });
 
   return {
