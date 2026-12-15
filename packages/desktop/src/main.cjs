@@ -282,7 +282,7 @@ ipcMain.handle("bridge:import-legacy", async () => {
   const legacy = {
     RSB_TOKEN: values.RSB_TOKEN,
     RSB_RELAY_URL: values.RSB_RELAY_URL || "",
-    RSB_DEVICE_ID: values.RSB_DEVICE_ID || "",
+    RSB_DEVICE_ID: values.RSB_DEVICE_ID || values.RSB_DEFAULT_DEVICE_ID || "",
     RSB_AGENT_TOKEN: agentToken,
     RSB_DEFAULT_DEVICE_ID: values.RSB_DEFAULT_DEVICE_ID || "",
     RSB_ALLOWED_USER_ID: values.RSB_ALLOWED_USER_ID || "",
