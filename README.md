@@ -57,6 +57,29 @@ Create an account at `/login` or through the Windows onboarding app. No user UUI
 
 Email confirmation may be required depending on your Supabase Auth settings. If so, confirm the email, then sign in.
 
+## Windows onboarding app
+
+The Windows desktop app is in `packages/desktop`. It provides email/password sign-up and sign-in, securely stores the Supabase session and local device secrets with Windows-backed encryption, requests an account-owned pairing code, installs the Studio plugin into the current Windows user's Roblox Plugins folder, and starts the bundled local agent without requiring a separate Node.js installation.
+
+Developer build requirements:
+- Node.js 22 and npm.
+- Windows x64 for producing the NSIS installer.
+- The desktop app uses only the public Supabase publishable key from `packages/desktop/src/config.cjs`. Never add the service-role key to the desktop app.
+
+Build locally on Windows:
+
+```powershell
+npm install
+npm run build
+npm --workspace @rsb/desktop run dist
+```
+
+The installer is generated in `packages/desktop/release`. GitHub Actions also builds the installer on pushes to the onboarding branch and uploads it as a 14-day workflow artifact.
+
+The plugin token is bootstrapped over loopback using a random secret injected into the local plugin copy. The local agent remains bound to `127.0.0.1`; the bootstrap endpoint requires that secret and a loopback peer. The plugin then stores its token in its own local plugin settings. The user still needs to open/restart Studio and approve its local HTTP request prompt if Studio displays one.
+
+The ChatGPT connection remains an explicit OAuth step. The desktop app opens ChatGPT and copies the MCP URL, but the user must add the server and approve the OAuth consent screen themselves.
+
 ## Multi-account device onboarding
 
 The multi-account backend uses account-owned device records and short-lived, single-use pairing codes.
