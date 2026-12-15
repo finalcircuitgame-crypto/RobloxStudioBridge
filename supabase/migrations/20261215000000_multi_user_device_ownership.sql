@@ -53,6 +53,16 @@ begin
     return false;
   end if;
 
+  -- Do not issue a code that could ever be used to overwrite another
+  -- account's already-registered device identifier.
+  if exists (
+    select 1 from public.bridge_devices
+    where device_id = p_device_id
+      and user_id is distinct from p_user_id
+  ) then
+    return false;
+  end if;
+
   -- Serialize code issuance per account to enforce a small outstanding-code cap.
   perform pg_advisory_xact_lock(hashtextextended(p_user_id::text, 0));
 
