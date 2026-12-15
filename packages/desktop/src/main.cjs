@@ -272,17 +272,18 @@ ipcMain.handle("bridge:import-legacy", async () => {
   if (!values.RSB_TOKEN || values.RSB_TOKEN.length < 32) {
     throw new Error("That .env file does not contain a valid RSB_TOKEN (at least 32 characters). Your existing Studio plugin token is required to attach safely.");
   }
+  const legacyDeviceId = values.RSB_DEVICE_ID || values.RSB_DEFAULT_DEVICE_ID || "";
   let agentToken = values.RSB_AGENT_TOKEN || "";
-  if (!agentToken && values.RSB_DEVICE_ID) {
+  if (!agentToken && legacyDeviceId) {
     const directory = path.join(os.homedir(), ".roblox-studio-bridge");
-    for (const filename of ["agent-token-" + values.RSB_DEVICE_ID, "agent-token"]) {
+    for (const filename of ["agent-token-" + legacyDeviceId, "agent-token"]) {
       try { agentToken = (await fs.readFile(path.join(directory, filename), "utf8")).trim(); if (agentToken) break; } catch {}
     }
   }
   const legacy = {
     RSB_TOKEN: values.RSB_TOKEN,
     RSB_RELAY_URL: values.RSB_RELAY_URL || "",
-    RSB_DEVICE_ID: values.RSB_DEVICE_ID || values.RSB_DEFAULT_DEVICE_ID || "",
+    RSB_DEVICE_ID: legacyDeviceId,
     RSB_AGENT_TOKEN: agentToken,
     RSB_DEFAULT_DEVICE_ID: values.RSB_DEFAULT_DEVICE_ID || "",
     RSB_ALLOWED_USER_ID: values.RSB_ALLOWED_USER_ID || "",
