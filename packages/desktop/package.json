@@ -34,13 +34,19 @@
       {
         "from": "../studio-plugin/Main.plugin.lua",
         "to": "RobloxStudioBridge.plugin.lua"
+      },
+      {
+        "from": "agent-package.json",
+        "to": "agent/package.json"
       }
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
