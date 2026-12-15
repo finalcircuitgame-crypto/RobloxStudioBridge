@@ -25,13 +25,18 @@ async function refresh() {
 }
 $("signIn").addEventListener("click", () => run($("signIn"), async () => {
   const result = await window.bridge.signIn($("email").value, $("password").value);
+  await refresh().catch(() => {});
   message(`Signed in as ${result.email}.`, true);
-  await refresh();
 }));
 $("signUp").addEventListener("click", () => run($("signUp"), async () => {
   const result = await window.bridge.signUp($("email").value, $("password").value);
-  message(result.confirmationRequired ? "Account created. Check your email to confirm it, then sign in." : "Account created and signed in.", true);
-  await refresh();
+  await refresh().catch(() => {});
+  const status = result.alreadyExisted
+    ? "This account already existed. Signed you in."
+    : result.confirmationRequired
+      ? "Account request received. Check your email to confirm it, then sign in."
+      : "Account created and signed in.";
+  message(status, true);
 }));
 $("signOut").addEventListener("click", () => run($("signOut"), async () => {
   await window.bridge.signOut();
