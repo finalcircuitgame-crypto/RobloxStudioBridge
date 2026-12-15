@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell, clipboard, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const { createClient } = require("@supabase/supabase-js");
 const { spawn } = require("node:child_process");
 const { randomBytes, randomUUID } = require("node:crypto");
@@ -241,6 +242,40 @@ app.whenReady().then(async () => {
   });
   createWindow();
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+
+  // Published GitHub releases are checked automatically. Downloads happen in
+  // the background; installation waits until the user chooses to restart.
+  if (app.isPackaged) {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on("error", error => {
+      agentLogs.push(`Updater error: ${error.message}`);
+      agentLogs = agentLogs.slice(-30);
+    });
+    autoUpdater.on("update-available", info => {
+      agentLogs.push(`Update ${info.version} found; downloading in the background.`);
+      agentLogs = agentLogs.slice(-30);
+    });
+    autoUpdater.on("update-downloaded", async info => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: "info",
+        title: "Roblox Studio Bridge update ready",
+        message: `Version ${info.version} has been downloaded.`,
+        detail: "Restart Roblox Studio Bridge to install the update. You can also install it when you next close the app.",
+        buttons: ["Restart now", "Later"],
+        defaultId: 0,
+        cancelId: 1
+      });
+      if (choice.response === 0) autoUpdater.quitAndInstall();
+    });
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch(error => {
+        agentLogs.push(`Update check failed: ${error.message}`);
+        agentLogs = agentLogs.slice(-30);
+      });
+    }, 8000);
+  }
 });
 
 function normalizeEmail(email) {
