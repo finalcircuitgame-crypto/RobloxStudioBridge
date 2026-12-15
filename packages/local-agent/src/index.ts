@@ -15,6 +15,7 @@ import {
 const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
 const TOKEN = process.env.RSB_TOKEN ?? "";
+const PLUGIN_BOOTSTRAP_SECRET = process.env.RSB_PLUGIN_BOOTSTRAP_SECRET ?? "";
 const REQUEST_TTL_MS = 30_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_COMPLETED = 500;
@@ -320,9 +321,24 @@ function pruneExpired(): void {
 }
 
 const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
+
+  // The installer injects a random one-device bootstrap secret into the
+  // installed Studio plugin. This lets the plugin obtain its local token
+  // without asking the user to copy/paste it. The listener remains loopback-only.
+  if (req.method === "GET" && url.pathname === "/plugin/bootstrap") {
+    const supplied = url.searchParams.get("secret") ?? "";
+    const remoteAddress = req.socket.remoteAddress ?? "";
+    const loopback = remoteAddress === "127.0.0.1" || remoteAddress === "::1" || remoteAddress === "::ffff:127.0.0.1";
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(PLUGIN_BOOTSTRAP_SECRET);
+    const valid = PLUGIN_BOOTSTRAP_SECRET.length >= 32 && a.length === b.length && timingSafeEqual(a, b);
+    if (!loopback || !valid) return send(res, 404, { error: "Not found" });
+    return send(res, 200, { token: TOKEN });
+  }
+
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
 
-  const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
   try {
     pruneExpired();
 
