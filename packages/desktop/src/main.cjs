@@ -174,7 +174,7 @@ async function waitForAgent(pluginToken, requireRelay = true) {
   throw new Error("The local agent started, but it could not pair with the cloud relay. Check your internet connection and try Connect Studio again.");
 }
 
-function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, agentToken }) {
+function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, agentToken, relayUrl = config.relayUrl }) {
   if (agentProcess && agentProcess.exitCode === null) return;
   const entry = agentEntryPath();
   const child = spawn(process.execPath, [entry], {
@@ -188,7 +188,7 @@ function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, 
       RSB_PORT: String(config.localAgentPort),
       RSB_TOKEN: pluginToken,
       RSB_PLUGIN_BOOTSTRAP_SECRET: bootstrapSecret,
-      RSB_RELAY_URL: config.relayUrl,
+      ...(relayUrl ? { RSB_RELAY_URL: relayUrl } : {}),
       RSB_DEVICE_ID: deviceId,
       ...(agentToken ? { RSB_AGENT_TOKEN: agentToken } : {}),
       ...(pairingCode ? { RSB_PAIRING_CODE: pairingCode } : {})
@@ -289,7 +289,7 @@ ipcMain.handle("bridge:import-legacy", async () => {
     return { attached: true, started: false, relayState: existingHealth.relayState || "unknown", message: "Attached to your already-running local agent. Your existing Studio plugin and token were left untouched." };
   }
   const deviceId = legacy.RSB_DEVICE_ID || ("legacy-" + randomUUID());
-  startAgent({ pluginToken: legacy.RSB_TOKEN, deviceId, agentToken: legacy.RSB_AGENT_TOKEN || undefined });
+  startAgent({ pluginToken: legacy.RSB_TOKEN, deviceId, agentToken: legacy.RSB_AGENT_TOKEN || undefined, relayUrl: legacy.RSB_RELAY_URL || undefined });
   await waitForAgent(legacy.RSB_TOKEN, Boolean(legacy.RSB_RELAY_URL));
   return { attached: true, started: true, relayState: legacy.RSB_RELAY_URL ? "connected" : "disabled", message: "Started the bundled local agent with your existing credentials. Your Studio plugin was not reinstalled or changed." };
 });
