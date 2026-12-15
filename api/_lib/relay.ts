@@ -49,13 +49,13 @@ export async function logDiagnostic(
   }
 }
 
-export async function readDiagnostics(limit = 50, userId?: string) {
+export async function readDiagnostics(userId: string, limit = 50) {
   const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
-  let query = db().from("bridge_diagnostics")
+  const { data, error } = await db().from("bridge_diagnostics")
     .select("id,created_at,level,component,event,message,details")
-    .order("created_at", { ascending: false });
-  if (userId) query = query.eq("user_id", userId);
-  const { data, error } = await query.limit(boundedLimit);
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(boundedLimit);
   if (error) throw new Error("Could not read bridge diagnostics.");
   return data ?? [];
 }
