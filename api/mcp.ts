@@ -95,7 +95,7 @@ function registerTools(server: McpServer, context: RequestContext): void {
     limit: z.number().int().min(1).max(100).default(50)
   }, async (args) => {
     try {
-      const logs = await readDiagnostics(args.limit, context.userId);
+      const logs = await readDiagnostics(context.userId, args.limit);
       return { content: [{ type: "text", text: JSON.stringify({ count: logs.length, logs }, null, 2) }] };
     } catch (error) {
       return {
