@@ -14,6 +14,7 @@ async function refresh() {
   $("accountStatus").textContent = status.signedIn ? `Signed in as ${status.email}` : "Not signed in.";
   $("accountStatus").className = status.signedIn ? "status good" : "status";
   $("studioStatus").textContent = [
+    `Setup: ${status.setupMode || "not configured"}`,
     `Device: ${status.deviceId}`,
     `Local agent: ${status.agentHealthy ? "running" : "not running"}`,
     `Cloud relay: ${status.relayState || "unknown"}`,
@@ -40,6 +41,12 @@ $("signOut").addEventListener("click", () => run($("signOut"), async () => {
 $("connectStudio").addEventListener("click", () => run($("connectStudio"), async () => {
   const result = await window.bridge.connectStudio();
   message(`Setup complete. Plugin installed at ${result.pluginPath}. ${result.instruction}`, true);
+  await refresh();
+}));
+$("importLegacy").addEventListener("click", () => run($("importLegacy"), async () => {
+  const result = await window.bridge.importLegacy();
+  if (result.canceled) return;
+  message(result.message, true);
   await refresh();
 }));
 $("copyUrl").addEventListener("click", () => run($("copyUrl"), async () => {
