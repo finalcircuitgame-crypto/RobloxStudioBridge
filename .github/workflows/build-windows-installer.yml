@@ -7,7 +7,7 @@ on:
       - feat/one-click-windows-onboarding
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -26,10 +26,16 @@ jobs:
         run: npm run build
       - name: Package Windows installer
         run: npm --workspace @rsb/desktop run dist
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
+      - name: Publish installer to a draft GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: RobloxStudioBridge-Windows-x64
-          path: packages/desktop/release/*.exe
-          if-no-files-found: error
-          retention-days: 14
+          tag_name: v0.1.0-beta.1
+          name: Roblox Studio Bridge 0.1.0-beta.1
+          body: |
+            First beta build of the one-click Windows onboarding app.
+
+            This is a draft prerelease for testing. Do not use it with production accounts until the onboarding flow has been validated.
+          draft: true
+          prerelease: true
+          files: packages/desktop/release/*.exe
+          fail_on_unmatched_files: true
