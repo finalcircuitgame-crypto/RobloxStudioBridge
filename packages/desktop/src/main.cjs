@@ -289,7 +289,7 @@ ipcMain.handle("bridge:import-legacy", async () => {
     return { attached: true, started: false, relayState: existingHealth.relayState || "unknown", message: "Attached to your already-running local agent. Your existing Studio plugin and token were left untouched." };
   }
   const deviceId = legacy.RSB_DEVICE_ID || ("legacy-" + randomUUID());
-  startAgent({ pluginToken: legacy.RSB_TOKEN, deviceId, agentToken: legacy.RSB_AGENT_TOKEN || undefined, relayUrl: legacy.RSB_RELAY_URL || undefined });
+  startAgent({ pluginToken: legacy.RSB_TOKEN, deviceId, agentToken: legacy.RSB_AGENT_TOKEN || undefined, relayUrl: legacy.RSB_RELAY_URL || null });
   await waitForAgent(legacy.RSB_TOKEN, Boolean(legacy.RSB_RELAY_URL));
   return { attached: true, started: true, relayState: legacy.RSB_RELAY_URL ? "connected" : "disabled", message: "Started the bundled local agent with your existing credentials. Your Studio plugin was not reinstalled or changed." };
 });
