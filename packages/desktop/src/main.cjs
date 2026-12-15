@@ -243,13 +243,44 @@ app.whenReady().then(async () => {
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
+function normalizeEmail(email) {
+  return String(email ?? "").trim().toLowerCase();
+}
+
 ipcMain.handle("auth:sign-up", async (_event, { email, password }) => {
-  const { data, error } = await supabase.auth.signUp({ email: String(email).trim(), password: String(password) });
+  const normalizedEmail = normalizeEmail(email);
+  const { data, error } = await supabase.auth.signUp({ email: normalizedEmail, password: String(password) });
   if (error) throw new Error(error.message);
-  return { confirmationRequired: !data.session, email: data.user?.email ?? email };
+
+  // Supabase intentionally makes duplicate-email signups look successful when
+  // email confirmations are enabled. If no session is returned, try signing
+  // in with the submitted credentials so an existing account is not mistaken
+  // for a newly-created account.
+  if (!data.session) {
+    const existingLogin = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: String(password)
+    });
+    if (!existingLogin.error && existingLogin.data.session) {
+      return { confirmationRequired: false, alreadyExisted: true, email: existingLogin.data.user.email };
+    }
+    if (data.user?.email_confirmed_at || data.user?.confirmed_at) {
+      throw new Error("An account with this email already exists, but that password was not accepted. Choose Sign in and use the password for that existing account.");
+    }
+    return {
+      confirmationRequired: true,
+      alreadyExisted: false,
+      email: data.user?.email ?? normalizedEmail
+    };
+  }
+
+  return { confirmationRequired: false, alreadyExisted: false, email: data.user?.email ?? normalizedEmail };
 });
 ipcMain.handle("auth:sign-in", async (_event, { email, password }) => {
-  const { data, error } = await supabase.auth.signInWithPassword({ email: String(email).trim(), password: String(password) });
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: normalizeEmail(email),
+    password: String(password)
+  });
   if (error) throw new Error(error.message);
   return { email: data.user.email };
 });
