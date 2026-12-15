@@ -1,6 +1,6 @@
 {
   "name": "@rsb/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "One-click Windows onboarding for RobloxStudioBridge",
   "main": "src/main.cjs",
@@ -9,7 +9,8 @@
     "dist": "electron-builder --win nsis --x64"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.57.4"
+    "@supabase/supabase-js": "2.57.4",
+    "electron-updater": "^6.6.2"
   },
   "devDependencies": {
     "electron": "36.2.0",
@@ -56,6 +57,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "finalcircuitgame-crypto",
+        "repo": "RobloxStudioBridge",
+        "releaseType": "release"
+      }
+    ]
   }
 }
