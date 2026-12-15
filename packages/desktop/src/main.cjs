@@ -177,22 +177,28 @@ async function waitForAgent(pluginToken, requireRelay = true) {
 function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, agentToken, relayUrl = config.relayUrl }) {
   if (agentProcess && agentProcess.exitCode === null) return;
   const entry = agentEntryPath();
+  const childEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: "1",
+    RSB_HOST: "127.0.0.1",
+    RSB_PORT: String(config.localAgentPort),
+    RSB_TOKEN: pluginToken,
+    RSB_PLUGIN_BOOTSTRAP_SECRET: bootstrapSecret,
+    ...(relayUrl ? { RSB_RELAY_URL: relayUrl, RSB_DEVICE_ID: deviceId } : {}),
+    ...(agentToken ? { RSB_AGENT_TOKEN: agentToken } : {}),
+    ...(pairingCode ? { RSB_PAIRING_CODE: pairingCode } : {})
+  };
+  if (!relayUrl) {
+    delete childEnv.RSB_RELAY_URL;
+    delete childEnv.RSB_DEVICE_ID;
+    delete childEnv.RSB_AGENT_TOKEN;
+    delete childEnv.RSB_PAIRING_CODE;
+  }
   const child = spawn(process.execPath, [entry], {
     detached: true,
     windowsHide: true,
     stdio: "ignore",
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      RSB_HOST: "127.0.0.1",
-      RSB_PORT: String(config.localAgentPort),
-      RSB_TOKEN: pluginToken,
-      RSB_PLUGIN_BOOTSTRAP_SECRET: bootstrapSecret,
-      ...(relayUrl ? { RSB_RELAY_URL: relayUrl } : {}),
-      RSB_DEVICE_ID: deviceId,
-      ...(agentToken ? { RSB_AGENT_TOKEN: agentToken } : {}),
-      ...(pairingCode ? { RSB_PAIRING_CODE: pairingCode } : {})
-    }
+    env: childEnv
   });
   child.once("error", error => {
     agentLogs.push(`Agent failed to start: ${error.message}`);
