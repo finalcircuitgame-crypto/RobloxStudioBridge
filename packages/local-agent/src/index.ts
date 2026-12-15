@@ -31,7 +31,34 @@ const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
+let selectedSessionFingerprint: string | null = null;
 const SESSION_TTL_MS = 15_000;
+const SESSION_SELECTION_GRACE_MS = 2_000;
+const selectionFile = join(homedir(), ".roblox-studio-bridge", "selected-studio.json");
+
+try {
+  const saved = JSON.parse(await readFile(selectionFile, "utf8")) as { fingerprint?: unknown };
+  if (typeof saved.fingerprint === "string") selectedSessionFingerprint = saved.fingerprint;
+} catch {
+  // First run, or no saved session selection yet.
+}
+
+function sessionFingerprint(session: PluginIdentity): string {
+  return JSON.stringify({
+    placeId: session.placeId ?? null,
+    placeName: (session.placeName ?? "").trim().toLocaleLowerCase(),
+    jobId: session.jobId ?? ""
+  });
+}
+
+async function persistSessionSelection(session: PluginIdentity): Promise<void> {
+  selectedSessionFingerprint = sessionFingerprint(session);
+  await mkdir(join(homedir(), ".roblox-studio-bridge"), { recursive: true });
+  await writeFile(selectionFile, JSON.stringify({
+    fingerprint: selectedSessionFingerprint,
+    savedAt: new Date().toISOString()
+  }, null, 2), "utf8");
+}
 const execFileAsync = promisify(execFile);
 let recordingProcess: ReturnType<typeof spawn> | null = null;
 let recordingPath: string | null = null;
@@ -181,12 +208,23 @@ async function runHostControl(tool: string): Promise<unknown> {
 function getStudioSessions() {
   const now = Date.now();
   for (const [id, studio] of studios) {
-    if (now - studio.lastSeenAt > SESSION_TTL_MS) {
-      studios.delete(id);
-      if (selectedStudioId === id) selectedStudioId = null;
+    if (now - studio.lastSeenAt > SESSION_TTL_MS) studios.delete(id);
+  }
+
+  const online = [...studios.values()].filter((studio) => now - studio.lastSeenAt <= SESSION_TTL_MS);
+  if (!selectedStudioId && selectedSessionFingerprint) {
+    const restored = online.filter((studio) => sessionFingerprint(studio) === selectedSessionFingerprint);
+    // Restore only when the saved identity maps to exactly one live Studio.
+    // Two windows opened on the same place are intentionally treated as ambiguous.
+    if (restored.length === 1 && now - restored[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
+      selectedStudioId = restored[0].studioId;
     }
   }
-  if (!selectedStudioId || !studios.has(selectedStudioId)) selectedStudioId = studios.keys().next().value ?? null;
+  if (!selectedStudioId && online.length === 1 &&
+      now - online[0].connectedAt >= SESSION_SELECTION_GRACE_MS) {
+    selectedStudioId = online[0].studioId;
+  }
+
   return {
     sessions: [...studios.values()].map((studio) => ({
       ...studio,
@@ -207,7 +245,11 @@ function handleSessionTool(tool: string, args: Record<string, unknown>): unknown
     const session = getStudioSessions().sessions.find((item) => item.studioId === studioId);
     if (!session?.connected) throw new Error("That Studio session is offline.");
     selectedStudioId = studioId;
-    return { selectedStudioId, selectedSession: { ...studios.get(studioId), selected: true } };
+    const selected = studios.get(studioId)!;
+    void persistSessionSelection(selected).catch((error) => {
+      console.error("Could not persist Studio session selection:", error);
+    });
+    return { selectedStudioId, selectedSession: { ...selected, selected: true } };
   }
   return undefined;
 }
@@ -317,6 +359,15 @@ const server = createServer(async (req, res) => {
         completed.set(id, { id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });
         return send(res, 202, item);
       }
+      const explicitTarget = typeof body.args.studioId === "string" ? body.args.studioId : selectedStudioId;
+      if (!explicitTarget) {
+        return send(res, 409, {
+          error: "No Studio window is selected. Connect one window or choose a session with select_studio_session before sending Studio commands."
+        });
+      }
+      if (!studios.has(explicitTarget) || Date.now() - studios.get(explicitTarget)!.lastSeenAt > SESSION_TTL_MS) {
+        return send(res, 409, { error: "The selected Studio session is offline. Choose an online session before sending commands." });
+      }
       const item: BridgeRequest = {
         id,
         protocolVersion: 1,
@@ -324,7 +375,7 @@ const server = createServer(async (req, res) => {
         args: body.args,
         createdAt: now,
         expiresAt: now + REQUEST_TTL_MS,
-        targetStudioId: typeof body.args.studioId === "string" ? body.args.studioId : selectedStudioId ?? undefined
+        targetStudioId: explicitTarget
       };
       pending.set(item.id, item);
       return send(res, 202, item);
@@ -383,6 +434,9 @@ const server = createServer(async (req, res) => {
         return send(res, 409, { error: "Studio session heartbeat expired. Reconnect the plugin and try again." });
       }
       selectedStudioId = body.studioId;
+      void persistSessionSelection(session).catch((error) => {
+        console.error("Could not persist Studio session selection:", error);
+      });
       return send(res, 200, { ok: true, selectedStudioId, placeId: session.placeId, placeName: session.placeName });
     }
 
@@ -402,7 +456,8 @@ const server = createServer(async (req, res) => {
         lastSeenAt: now
       };
       studios.set(body.studioId, studio);
-      if (!selectedStudioId) selectedStudioId = body.studioId;
+      // Selection is resolved by getStudioSessions after a short registration
+      // grace period. Never let the first window to heartbeat win by accident.
       return send(res, 200, { ok: true, selected: selectedStudioId === body.studioId });
     }
 
@@ -499,8 +554,18 @@ async function processRemoteJob(job: BridgeRequest): Promise<void> {
   }
   if (controlResult !== undefined) completed.set(job.id, { id: job.id, ok: true, result: controlResult });
   if (controlResult === undefined && !completed.has(job.id)) {
-    job.targetStudioId = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId ?? undefined;
-    pending.set(job.id, job);
+    const explicitTarget = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId;
+    if (!explicitTarget || !studios.has(explicitTarget) ||
+        Date.now() - studios.get(explicitTarget)!.lastSeenAt > SESSION_TTL_MS) {
+      completed.set(job.id, {
+        id: job.id,
+        ok: false,
+        error: "No online Studio session is selected. Select an online Studio window before sending commands."
+      });
+    } else {
+      job.targetStudioId = explicitTarget;
+      pending.set(job.id, job);
+    }
   }
 
   const requestStartedAt = Date.now();
