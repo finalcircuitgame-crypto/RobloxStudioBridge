@@ -58,13 +58,13 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
   while (Date.now() < deadline) {
     await delay(750);
     const { data, error } = await db().from("bridge_requests")
-      .select("status,result,error,expires_at,result_read_at").eq("request_id", id).maybeSingle();
+      .select("status,result,error,expires_at,result_read_at").eq("request_id", id).eq("user_id", context.userId).maybeSingle();
     if (error) throw new Error("Could not read the Studio request result.");
     if (!data) throw new Error("Studio request expired or disappeared.");
     if (data.status === "completed" || data.status === "failed") {
       if (data.result_read_at) throw new Error("Studio result was already collected.");
       const { error: ackError } = await db().from("bridge_requests").update({ result_read_at: new Date().toISOString() })
-        .eq("request_id", id).is("result_read_at", null);
+        .eq("request_id", id).eq("user_id", context.userId).is("result_read_at", null);
       if (ackError) throw new Error("Could not acknowledge the Studio result.");
       if (data.status === "failed") throw new Error(data.error ?? "Studio operation failed.");
       const completedDetails = { ...traceDetails, durationMs: Date.now() - startedAt, outcome: "success" };
