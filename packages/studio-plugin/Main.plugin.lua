@@ -11,7 +11,7 @@ local Selection = game:GetService("Selection")
 local Stats = game:GetService("Stats")
 local Workspace = game:GetService("Workspace")
 
-local BASE_URL = "http://127.0.0.1:32145"
+local BASE_URL = "http://localhost:32145"
 local POLL_INTERVAL = 0.6
 local MAX_LOG_LINES = 200
 local MAX_TREE_DEPTH = 8
