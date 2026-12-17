@@ -1087,8 +1087,25 @@ end)
 
 -- Heartbeats run independently from command polling. A slow tool request can
 -- no longer starve the session lease and make this Studio window disappear.
+-- Retry bootstrap as well: Studio can load the plugin before the local agent is
+-- started, so a one-shot token fetch at plugin startup is not reliable.
 task.spawn(function()
+    local reportedMissingToken = false
     while true do
+        if #token < 32 then
+            local recoveredToken = loadInitialToken()
+            if #recoveredToken >= 32 then
+                token = recoveredToken
+                initialToken = recoveredToken
+                plugin:SetSetting("RSB_TOKEN", recoveredToken)
+                reportedMissingToken = false
+                addDiagnostic("Retrieved local agent token; registering Studio session.")
+            elseif not reportedMissingToken then
+                addDiagnostic("Waiting for a valid local agent token; bootstrap will retry automatically.")
+                reportedMissingToken = true
+            end
+        end
+
         if #token >= 32 then
             local wasConnected = connected
             local ok, result = sendHello()
