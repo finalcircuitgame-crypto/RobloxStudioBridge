@@ -23,7 +23,17 @@ export const TOOL_NAMES = [
   "get_performance_stats",
   "get_test_status",
   "start_video_recording",
-  "stop_video_recording"
+  "stop_video_recording",
+  "move_instance",
+  "duplicate_instance",
+  "get_errors",
+  "get_script_references",
+  "get_instance_path",
+  "create_part",
+  "create_model",
+  "get_test_results",
+  "get_client_output",
+  "get_remote_events"
 ] as const;
 
 export type ToolName = typeof TOOL_NAMES[number];

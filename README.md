@@ -144,6 +144,16 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `stop_test` | Attempts to end the active test through `StudioTestService`; requires `confirm: true`. Roblox only permits `EndTest` from the running server DataModel, so the plugin context may reject the request. |
 | `capture_screenshot` | Requests screenshot permission and returns a PNG of the Studio viewport |
 | `get_performance_stats` | Reads memory, physics FPS, runtime, gravity, and Instance-count metrics |
+| `get_instance_path` | Resolves an Instance and returns its parent and ancestor chain |
+| `move_instance` | Moves a BasePart or Model while preserving rotation; requires confirmation |
+| `duplicate_instance` | Clones an Instance and descendants; requires confirmation |
+| `create_part` | Creates an anchored Part with optional properties; requires confirmation |
+| `create_model` | Creates an empty Model with optional properties; requires confirmation |
+| `get_errors` | Filters captured Output entries to errors and warnings |
+| `get_client_output` | Returns OUTPUT-level Studio messages; source attribution is not guaranteed by LogService |
+| `get_test_results` | Returns test status and captured logs, not an internal TestService result object |
+| `get_script_references` | Finds literal source-text references to an Instance; dynamic references are not resolved |
+| `get_remote_events` | Lists RemoteEvents, UnreliableRemoteEvents, and RemoteFunctions |
 
 ## Security notes
 

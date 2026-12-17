@@ -678,6 +678,145 @@ local function handle(requestData: any): any
             if scanned >= 2000 then break end
         end
         return { query = query, scannedScripts = scanned, count = #matches, results = matches }
+
+    elseif tool == "get_instance_path" then
+        if type(args.path) ~= "string" or #args.path > 512 then error("Invalid Instance path") end
+        local target = findPath(args.path)
+        if not target then error("Instance not found: " .. args.path) end
+        local ancestors = {}
+        local current = target.Parent
+        while current and current ~= game do
+            table.insert(ancestors, 1, { name = current.Name, className = current.ClassName, path = fullPath(current) })
+            current = current.Parent
+        end
+        return { path = fullPath(target), name = target.Name, className = target.ClassName, parentPath = target.Parent and fullPath(target.Parent) or nil, ancestors = ancestors }
+    elseif tool == "move_instance" then
+        if args.confirm ~= true then error("move_instance requires confirm=true") end
+        if type(args.path) ~= "string" or #args.path > 512 or type(args.position) ~= "table" then error("Expected path and position {x,y,z}") end
+        local target = findPath(args.path)
+        if not target then error("Instance not found: " .. args.path) end
+        local x, y, z = tonumber(args.position.x), tonumber(args.position.y), tonumber(args.position.z)
+        if not x or not y or not z or math.abs(x) > 1000000 or math.abs(y) > 1000000 or math.abs(z) > 1000000 then error("Position must contain finite coordinates within +/-1,000,000") end
+        local destination = Vector3.new(x, y, z)
+        if target:IsA("BasePart") then
+            local old = target.CFrame
+            target.CFrame = CFrame.new(destination) * (old - old.Position)
+        elseif target:IsA("Model") then
+            local old = target:GetPivot()
+            target:PivotTo(CFrame.new(destination) * (old - old.Position))
+        else
+            error("move_instance supports BasePart and Model instances only")
+        end
+        return { path = fullPath(target), position = { x = x, y = y, z = z }, moved = true }
+    elseif tool == "duplicate_instance" then
+        if args.confirm ~= true then error("duplicate_instance requires confirm=true") end
+        if type(args.path) ~= "string" or #args.path > 512 then error("Invalid Instance path") end
+        local target = findPath(args.path)
+        if not target or target == game then error("Instance not found or protected") end
+        local parent = target.Parent
+        if not parent then error("Cannot duplicate an unparented Instance") end
+        local newName = args.newName
+        if newName ~= nil and (type(newName) ~= "string" or #newName < 1 or #newName > 100 or string.find(newName, "[/\\\\%.]")) then error("Invalid newName") end
+        local clone = target:Clone()
+        if not clone then error("Clone returned nil; the Instance may not be Archivable") end
+        if type(newName) == "string" then clone.Name = newName end
+        clone.Parent = parent
+        return { sourcePath = fullPath(target), path = fullPath(clone), className = clone.ClassName, duplicated = true }
+    elseif tool == "create_part" or tool == "create_model" then
+        if args.confirm ~= true then error(tool .. " requires confirm=true") end
+        if type(args.parentPath) ~= "string" or #args.parentPath > 512 then error("Invalid parentPath") end
+        if type(args.name) ~= "string" or #args.name < 1 or #args.name > 100 or string.find(args.name, "[/\\\\%.]") then error("Invalid name") end
+        local parent = findPath(args.parentPath)
+        if not parent then error("Parent not found: " .. args.parentPath) end
+        if parent:FindFirstChild(args.name) then error("An object with that name already exists under the parent") end
+        local className = tool == "create_part" and "Part" or "Model"
+        local object = Instance.new(className)
+        object.Name = args.name
+        if tool == "create_part" then
+            object.Anchored = true
+            object.Size = Vector3.new(4, 1, 2)
+        end
+        if type(args.properties) == "table" then
+            for propertyName, encodedValue in pairs(args.properties) do
+                if propertyName ~= "Name" and propertyName ~= "Parent" then
+                    local value = decodeValue(encodedValue)
+                    local ok, err = pcall(function() (object :: any)[propertyName] = value end)
+                    if not ok then object:Destroy(); error("Could not set " .. propertyName .. ": " .. tostring(err)) end
+                end
+            end
+        end
+        object.Parent = parent
+        return { path = fullPath(object), className = object.ClassName, created = true }
+    elseif tool == "get_errors" or tool == "get_client_output" or tool == "get_test_results" then
+        local limit = math.clamp(math.floor(tonumber(args.limit) or 100), 1, MAX_LOG_LINES)
+        local selected = {}
+        local errorsCount = 0
+        local warningsCount = 0
+        for _, entry in ipairs(logs) do
+            if string.find(entry, "ERROR  ", 1, true) == 11 then errorsCount += 1 end
+            if string.find(entry, "WARN  ", 1, true) == 11 then warningsCount += 1 end
+        end
+        for index = #logs, 1, -1 do
+            local entry = logs[index]
+            local include = tool == "get_errors" and (string.find(entry, "ERROR  ", 1, true) ~= nil or string.find(entry, "WARN  ", 1, true) ~= nil)
+                or tool == "get_client_output" and string.find(entry, "OUTPUT  ", 1, true) ~= nil
+                or tool == "get_test_results"
+            if include then
+                table.insert(selected, 1, entry)
+                if #selected >= limit then break end
+            end
+        end
+        if tool == "get_errors" then
+            return { count = #selected, errorCount = errorsCount, warningCount = warningsCount, messages = selected, note = "Captured after this plugin loaded." }
+        elseif tool == "get_client_output" then
+            return { count = #selected, messages = selected, note = "Roblox LogService does not expose reliable client/server origin metadata here; these are OUTPUT-level Studio messages, not guaranteed client-only messages." }
+        end
+        return { editModeActive = StudioTestService.EditModeActive, isRunning = RunService:IsRunning(), capturedLogCount = #selected, recentMessages = selected, note = "This is a Studio status/log snapshot, not Roblox's internal TestService result object." }
+    elseif tool == "get_script_references" then
+        if type(args.targetPath) ~= "string" or #args.targetPath < 1 or #args.targetPath > 512 then error("Invalid targetPath") end
+        local target = findPath(args.targetPath)
+        if not target then error("Target not found: " .. args.targetPath) end
+        local rootPath = args.rootPath or "game"
+        if type(rootPath) ~= "string" or #rootPath > 512 then error("Invalid rootPath") end
+        local root = findPath(rootPath)
+        if not root then error("Search root not found: " .. rootPath) end
+        local query = args.searchText
+        if type(query) ~= "string" or query == "" then query = target.Name end
+        if #query > 200 then error("searchText must be 1–200 characters") end
+        local lowered = string.lower(query)
+        local limit = math.clamp(math.floor(tonumber(args.limit) or 50), 1, 100)
+        local results = {}
+        local scanned = 0
+        for _, instance in ipairs(root:GetDescendants()) do
+            if instance:IsA("LuaSourceContainer") then
+                scanned += 1
+                local ok, source = pcall(function() return instance.Source end)
+                if ok and type(source) == "string" and string.find(string.lower(source), lowered, 1, true) then
+                    table.insert(results, { path = fullPath(instance), name = instance.Name, className = instance.ClassName })
+                    if #results >= limit then break end
+                end
+            end
+            if scanned >= 2000 then break end
+        end
+        return { targetPath = fullPath(target), searchText = query, scannedScripts = scanned, count = #results, truncated = scanned >= 2000, results = results, note = "Literal source-text matches; this does not resolve dynamic requires or runtime references." }
+    elseif tool == "get_remote_events" then
+        local rootPath = args.rootPath or "game"
+        if type(rootPath) ~= "string" or #rootPath > 512 then error("Invalid rootPath") end
+        local root = findPath(rootPath)
+        if not root then error("Search root not found: " .. rootPath) end
+        local limit = math.clamp(math.floor(tonumber(args.limit) or 100), 1, 250)
+        local results = {}
+        local scanned = 0
+        for _, instance in ipairs(root:GetDescendants()) do
+            scanned += 1
+            if instance:IsA("RemoteEvent") or instance:IsA("RemoteFunction") or instance:IsA("UnreliableRemoteEvent") then
+                table.insert(results, { name = instance.Name, className = instance.ClassName, path = fullPath(instance) })
+                if #results >= limit then break end
+            end
+            if scanned >= 10000 then break end
+        end
+        return { rootPath = rootPath, scannedInstances = scanned, count = #results, truncated = scanned >= 10000, remotes = results }
+
     elseif tool == "stop_test" then
         if args.confirm ~= true then error("stop_test requires confirm=true") end
         if StudioTestService.EditModeActive then
