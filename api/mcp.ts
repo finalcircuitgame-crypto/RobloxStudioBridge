@@ -172,6 +172,38 @@ function registerTools(server: McpServer, context: RequestContext): void {
     content: [{ type: "text", text: JSON.stringify(await callStudio("get_performance_stats", {}, context), null, 2) }]
   }));
 
+
+  server.tool("get_instance_path", "Resolve an Instance path and return its class, parent, and ancestor chain.", {
+    path: z.string().min(1).max(512)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_instance_path", args, context), null, 2) }] }));
+  server.tool("move_instance", "Move a BasePart or Model to a world position while preserving its current rotation. Requires confirm=true.", {
+    path: z.string().min(1).max(512), position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }), confirm: z.literal(true)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("move_instance", args, context), null, 2) }] }));
+  server.tool("duplicate_instance", "Clone an Instance and its descendants under the same parent. Requires confirm=true.", {
+    path: z.string().min(1).max(512), newName: z.string().min(1).max(100).optional(), confirm: z.literal(true)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("duplicate_instance", args, context), null, 2) }] }));
+  server.tool("create_part", "Create an anchored Part under an existing parent, with optional typed properties. Requires confirm=true.", {
+    parentPath: z.string().min(1).max(512), name: z.string().min(1).max(100), properties: z.record(z.unknown()).optional(), confirm: z.literal(true)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("create_part", args, context), null, 2) }] }));
+  server.tool("create_model", "Create an empty Model under an existing parent, with optional properties. Requires confirm=true.", {
+    parentPath: z.string().min(1).max(512), name: z.string().min(1).max(100), properties: z.record(z.unknown()).optional(), confirm: z.literal(true)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("create_model", args, context), null, 2) }] }));
+  server.tool("get_errors", "Read recent ERROR and WARN entries captured by the Studio plugin.", {
+    limit: z.number().int().min(1).max(200).default(100)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_errors", args, context), null, 2) }] }));
+  server.tool("get_client_output", "Read recent OUTPUT-level Studio messages. Roblox LogService does not reliably identify client/server origin in this plugin context.", {
+    limit: z.number().int().min(1).max(200).default(100)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_client_output", args, context), null, 2) }] }));
+  server.tool("get_test_results", "Read Studio test state and recent captured logs; this is a status snapshot, not an internal TestService result object.", {
+    limit: z.number().int().min(1).max(200).default(100)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_test_results", args, context), null, 2) }] }));
+  server.tool("get_script_references", "Find scripts whose source contains a literal reference string for a target Instance. Does not resolve dynamic/runtime references.", {
+    targetPath: z.string().min(1).max(512), searchText: z.string().min(1).max(200).optional(), rootPath: z.string().min(1).max(512).default("game"), limit: z.number().int().min(1).max(100).default(50)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_script_references", args, context), null, 2) }] }));
+  server.tool("get_remote_events", "List RemoteEvent, UnreliableRemoteEvent, and RemoteFunction instances under an Explorer path.", {
+    rootPath: z.string().min(1).max(512).default("game"), limit: z.number().int().min(1).max(250).default(100)
+  }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_remote_events", args, context), null, 2) }] }));
+
   server.tool("output_get", "Retrieve recent Roblox Studio Output messages.", {
     limit: z.number().int().min(1).max(200).default(50)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("output_get", args, context), null, 2) }] }));
