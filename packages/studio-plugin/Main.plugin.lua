@@ -474,26 +474,30 @@ local function runtimeTree(instance: Instance, depth: number, maxDepth: number, 
     end
 
     if instance:IsA("BasePart") then
-        addProperty("Position", function() return instance.Position end)
-        addProperty("CFrame", function() return instance.CFrame end)
-        addProperty("Size", function() return instance.Size end)
-        addProperty("Anchored", function() return instance.Anchored end)
-        addProperty("CanCollide", function() return instance.CanCollide end)
-        addProperty("Transparency", function() return instance.Transparency end)
+        local part = instance :: BasePart
+        addProperty("Position", function() return part.Position end)
+        addProperty("CFrame", function() return part.CFrame end)
+        addProperty("Size", function() return part.Size end)
+        addProperty("Anchored", function() return part.Anchored end)
+        addProperty("CanCollide", function() return part.CanCollide end)
+        addProperty("Transparency", function() return part.Transparency end)
     elseif instance:IsA("Model") then
-        addProperty("Pivot", function() return instance:GetPivot() end)
-        addProperty("PrimaryPart", function() return instance.PrimaryPart and fullPath(instance.PrimaryPart) or nil end)
+        local model = instance :: Model
+        addProperty("Pivot", function() return model:GetPivot() end)
+        addProperty("PrimaryPart", function() return model.PrimaryPart and fullPath(model.PrimaryPart) or nil end)
     elseif instance:IsA("Humanoid") then
-        addProperty("Health", function() return instance.Health end)
-        addProperty("MaxHealth", function() return instance.MaxHealth end)
-        addProperty("WalkSpeed", function() return instance.WalkSpeed end)
-        addProperty("MoveDirection", function() return instance.MoveDirection end)
-        addProperty("State", function() return instance:GetState() end)
+        local humanoid = instance :: Humanoid
+        addProperty("Health", function() return humanoid.Health end)
+        addProperty("MaxHealth", function() return humanoid.MaxHealth end)
+        addProperty("WalkSpeed", function() return humanoid.WalkSpeed end)
+        addProperty("MoveDirection", function() return humanoid.MoveDirection end)
+        addProperty("State", function() return humanoid:GetState() end)
     elseif instance:IsA("ValueBase") then
         addProperty("Value", function() return (instance :: any).Value end)
     elseif instance:IsA("BaseScript") then
-        addProperty("Enabled", function() return instance.Enabled end)
-        addProperty("RunContext", function() return instance.RunContext end)
+        local baseScript = instance :: BaseScript
+        addProperty("Enabled", function() return baseScript.Enabled end)
+        addProperty("RunContext", function() return baseScript.RunContext end)
     end
 
     local attributesOk, attributes = pcall(function() return instance:GetAttributes() end)
@@ -523,20 +527,29 @@ local function runtimeSnapshot(): any
     for _, player in ipairs(Players:GetPlayers()) do
         local character = player.Character
         local rootPart = character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart"))
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local humanoidInstance = character and character:FindFirstChildOfClass("Humanoid")
+        local position = nil
+        if rootPart and rootPart:IsA("BasePart") then
+            position = serializeValue((rootPart :: BasePart).Position)
+        end
+        local humanoidInfo = nil
+        if humanoidInstance and humanoidInstance:IsA("Humanoid") then
+            local humanoid = humanoidInstance :: Humanoid
+            humanoidInfo = {
+                health = humanoid.Health,
+                maxHealth = humanoid.MaxHealth,
+                walkSpeed = humanoid.WalkSpeed,
+                state = humanoid:GetState().Name
+            }
+        end
         table.insert(playerRows, {
             name = player.Name,
             displayName = player.DisplayName,
             userId = player.UserId,
             team = player.Team and player.Team.Name or nil,
             characterPath = character and fullPath(character) or nil,
-            position = rootPart and serializeValue(rootPart.Position) or nil,
-            humanoid = humanoid and {
-                health = humanoid.Health,
-                maxHealth = humanoid.MaxHealth,
-                walkSpeed = humanoid.WalkSpeed,
-                state = humanoid:GetState().Name
-            } or nil
+            position = position,
+            humanoid = humanoidInfo
         })
     end
 
