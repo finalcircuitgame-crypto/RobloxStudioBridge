@@ -32,6 +32,8 @@ export const TOOL_NAMES = [
   "create_part",
   "create_model",
   "get_test_results",
+  "get_runtime_snapshot",
+  "get_runtime_tree",
   "get_client_output",
   "get_remote_events"
 ] as const;

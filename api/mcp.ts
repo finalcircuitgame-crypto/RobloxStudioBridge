@@ -117,6 +117,25 @@ function registerTools(server: McpServer, context: RequestContext): void {
   server.tool("get_explorer_tree", "Read a bounded Explorer hierarchy snapshot. Does not modify the place.", {
     path: z.string().default("game"), maxDepth: z.number().int().min(1).max(8).default(4)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("get_explorer_tree", args, context), null, 2) }] }));
+  server.tool("get_runtime_snapshot", "Inspect the DataModel visible during Play/Run, including test status, players, character positions, camera, Workspace contents, scripts, and recent logs.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_runtime_snapshot", {}, context), null, 2) }]
+  }));
+  server.tool("get_runtime_tree", "Read a bounded runtime Explorer tree with useful instance properties and attributes. Use during Play/Run to inspect live objects.", {
+    path: z.string().min(1).max(512).default("game.Workspace"),
+    maxDepth: z.number().int().min(1).max(8).default(4),
+    maxNodes: z.number().int().min(1).max(1000).default(250)
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_runtime_tree", args, context), null, 2) }]
+  }));
+  server.tool("get_test_status", "Read whether Studio is in Edit mode or has an active Play/Run test.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("get_test_status", {}, context), null, 2) }]
+  }));
+  server.tool("start_video_recording", "Start recording the selected Roblox Studio window to MP4 on the paired Windows host.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("start_video_recording", {}, context), null, 2) }]
+  }));
+  server.tool("stop_video_recording", "Stop the active Studio MP4 recording and return its saved path and duration.", {}, async () => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("stop_video_recording", {}, context), null, 2) }]
+  }));
   server.tool("script_read", "Read the source of a Script, LocalScript, or ModuleScript by Explorer path.", {
     path: z.string().min(1).max(512)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("script_read", args, context), null, 2) }] }));

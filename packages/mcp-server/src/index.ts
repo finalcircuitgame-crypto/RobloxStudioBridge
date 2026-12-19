@@ -64,6 +64,16 @@ server.tool("get_explorer_tree", "Read a bounded Explorer hierarchy snapshot. Do
 }, async (args) => ({
   content: [{ type: "text", text: JSON.stringify(await callStudio("get_explorer_tree", args), null, 2) }]
 }));
+server.tool("get_runtime_snapshot", "Inspect the DataModel visible during Play/Run, including test status, players, character positions, camera, Workspace contents, scripts, and recent logs.", {}, async () => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_runtime_snapshot"), null, 2) }]
+}));
+server.tool("get_runtime_tree", "Read a bounded runtime Explorer tree with useful instance properties and attributes. Use during Play/Run to inspect live objects.", {
+  path: z.string().min(1).max(512).default("game.Workspace"),
+  maxDepth: z.number().int().min(1).max(8).default(4),
+  maxNodes: z.number().int().min(1).max(1000).default(250)
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("get_runtime_tree", args), null, 2) }]
+}));
 
 server.tool("script_read", "Read the source of a Script, LocalScript, or ModuleScript by Explorer path.", {
   path: z.string().min(1).max(512)

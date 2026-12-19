@@ -5,6 +5,7 @@
 
 local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
 local Selection = game:GetService("Selection")
@@ -455,6 +456,181 @@ local function serializeValue(value: any): any
     return tostring(value)
 end
 
+local function runtimeTree(instance: Instance, depth: number, maxDepth: number, budget: {[string]: number}): any?
+    if budget.remaining <= 0 then return nil end
+    budget.remaining -= 1
+
+    local node: {[string]: any} = {
+        name = instance.Name,
+        className = instance.ClassName,
+        path = fullPath(instance),
+        properties = {},
+        attributes = {}
+    }
+
+    local function addProperty(name: string, getter: () -> any)
+        local ok, value = pcall(getter)
+        if ok then node.properties[name] = serializeValue(value) end
+    end
+
+    if instance:IsA("BasePart") then
+        local part = instance :: BasePart
+        addProperty("Position", function() return part.Position end)
+        addProperty("CFrame", function() return part.CFrame end)
+        addProperty("Size", function() return part.Size end)
+        addProperty("Anchored", function() return part.Anchored end)
+        addProperty("CanCollide", function() return part.CanCollide end)
+        addProperty("Transparency", function() return part.Transparency end)
+    elseif instance:IsA("Model") then
+        local model = instance :: Model
+        addProperty("Pivot", function() return model:GetPivot() end)
+        addProperty("PrimaryPart", function() return model.PrimaryPart and fullPath(model.PrimaryPart) or nil end)
+    elseif instance:IsA("Humanoid") then
+        local humanoid = instance :: Humanoid
+        addProperty("Health", function() return humanoid.Health end)
+        addProperty("MaxHealth", function() return humanoid.MaxHealth end)
+        addProperty("WalkSpeed", function() return humanoid.WalkSpeed end)
+        addProperty("MoveDirection", function() return humanoid.MoveDirection end)
+        addProperty("State", function() return humanoid:GetState() end)
+    elseif instance:IsA("ValueBase") then
+        addProperty("Value", function() return (instance :: any).Value end)
+    elseif instance:IsA("BaseScript") then
+        local baseScript = instance :: BaseScript
+        addProperty("Enabled", function() return baseScript.Enabled end)
+        addProperty("RunContext", function() return baseScript.RunContext end)
+    end
+
+    local attributesOk, attributes = pcall(function() return instance:GetAttributes() end)
+    if attributesOk then
+        for name, value in pairs(attributes) do
+            node.attributes[name] = serializeValue(value)
+        end
+    end
+
+    node.children = {}
+    if depth < maxDepth then
+        for _, child in ipairs(instance:GetChildren()) do
+            if budget.remaining <= 0 then
+                node.truncated = true
+                break
+            end
+            local childNode = runtimeTree(child, depth + 1, maxDepth, budget)
+            if childNode then table.insert(node.children, childNode) end
+        end
+    end
+    return node
+end
+
+local function runtimeSnapshot(): any
+    local editModeActive = StudioTestService.EditModeActive
+    local playerRows = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        local character = player.Character
+        local rootPart = character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart"))
+        local humanoidInstance = character and character:FindFirstChildOfClass("Humanoid")
+        local position = nil
+        if rootPart and rootPart:IsA("BasePart") then
+            position = serializeValue((rootPart :: BasePart).Position)
+        end
+        local humanoidInfo = nil
+        if humanoidInstance and humanoidInstance:IsA("Humanoid") then
+            local humanoid = humanoidInstance :: Humanoid
+            humanoidInfo = {
+                health = humanoid.Health,
+                maxHealth = humanoid.MaxHealth,
+                walkSpeed = humanoid.WalkSpeed,
+                state = humanoid:GetState().Name
+            }
+        end
+        table.insert(playerRows, {
+            name = player.Name,
+            displayName = player.DisplayName,
+            userId = player.UserId,
+            team = player.Team and player.Team.Name or nil,
+            characterPath = character and fullPath(character) or nil,
+            position = position,
+            humanoid = humanoidInfo
+        })
+    end
+
+    local workspaceChildren = {}
+    for _, child in ipairs(Workspace:GetChildren()) do
+        table.insert(workspaceChildren, {
+            name = child.Name,
+            className = child.ClassName,
+            path = fullPath(child),
+            childCount = #child:GetChildren()
+        })
+    end
+
+    local camera = Workspace.CurrentCamera
+    local cameraInfo = nil
+    if camera then
+        cameraInfo = {
+            cameraType = camera.CameraType.Name,
+            fieldOfView = camera.FieldOfView,
+            cframe = serializeValue(camera.CFrame),
+            focus = serializeValue(camera.Focus),
+            subject = camera.CameraSubject and {
+                name = camera.CameraSubject.Name,
+                className = camera.CameraSubject.ClassName,
+                path = fullPath(camera.CameraSubject)
+            } or nil
+        }
+    end
+
+    local scriptRows = {}
+    local scriptsScanned = 0
+    local totalScripts = 0
+    for _, descendant in ipairs(game:GetDescendants()) do
+        if descendant:IsA("BaseScript") then
+            totalScripts += 1
+            if scriptsScanned < 500 then
+                scriptsScanned += 1
+                local enabledOk, enabled = pcall(function() return descendant.Enabled end)
+                local contextOk, runContext = pcall(function() return descendant.RunContext end)
+                table.insert(scriptRows, {
+                    name = descendant.Name,
+                    className = descendant.ClassName,
+                    path = fullPath(descendant),
+                    enabled = enabledOk and enabled or nil,
+                    runContext = contextOk and tostring(runContext) or nil
+                })
+            end
+        end
+    end
+
+    local recentLogs = {}
+    for index = math.max(1, #logs - 39), #logs do
+        table.insert(recentLogs, logs[index])
+    end
+
+    return {
+        mode = editModeActive and "Edit" or "TestSession",
+        testSessionActive = not editModeActive,
+        editModeActive = editModeActive,
+        runServiceIsRunning = RunService:IsRunning(),
+        runServiceIsStudio = RunService:IsStudio(),
+        runServiceIsClient = RunService:IsClient(),
+        runServiceIsServer = RunService:IsServer(),
+        placeId = game.PlaceId,
+        jobId = game.JobId,
+        distributedGameTime = Workspace.DistributedGameTime,
+        playerCount = #playerRows,
+        players = playerRows,
+        camera = cameraInfo,
+        workspaceChildCount = #workspaceChildren,
+        workspaceChildren = workspaceChildren,
+        workspaceDescendantCount = countDescendants(Workspace, 100000),
+        scriptCount = totalScripts,
+        scriptsReturned = #scriptRows,
+        scriptsTruncated = totalScripts > #scriptRows,
+        scripts = scriptRows,
+        recentMessages = recentLogs,
+        note = "Runtime details are read from the DataModel visible to the Studio plugin. Compare testSessionActive and playerCount to confirm this is the live test context."
+    }
+end
+
 local function decodeValue(value: any): any
     if type(value) ~= "table" or type(value.type) ~= "string" then
         return value
@@ -839,6 +1015,25 @@ local function handle(requestData: any): any
             error("Local agent returned an invalid screenshot payload.")
         end
         return screenshot
+    elseif tool == "get_runtime_snapshot" then
+        return runtimeSnapshot()
+    elseif tool == "get_runtime_tree" then
+        local path = args.path or "game.Workspace"
+        if type(path) ~= "string" or #path > 512 then error("Invalid runtime tree path") end
+        local target = findPath(path)
+        if not target then error("Runtime tree target not found: " .. path) end
+        local maxDepth = math.clamp(math.floor(tonumber(args.maxDepth) or 4), 1, MAX_TREE_DEPTH)
+        local maxNodes = math.clamp(math.floor(tonumber(args.maxNodes) or 250), 1, 1000)
+        local budget = {remaining = maxNodes}
+        local tree = runtimeTree(target, 0, maxDepth, budget)
+        return {
+            mode = StudioTestService.EditModeActive and "Edit" or "TestSession",
+            testSessionActive = not StudioTestService.EditModeActive,
+            tree = tree,
+            maxNodes = maxNodes,
+            nodesRemaining = budget.remaining,
+            truncated = budget.remaining <= 0
+        }
     elseif tool == "get_test_status" then
         return { editModeActive = StudioTestService.EditModeActive, isRunning = RunService:IsRunning(), isStudio = RunService:IsStudio() }
     elseif tool == "get_performance_stats" then
