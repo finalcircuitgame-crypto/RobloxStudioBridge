@@ -155,6 +155,8 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `get_test_status` | Reports Edit vs. Play/Run test-session state |
 | `get_runtime_snapshot` | Reads visible runtime state, players, character positions, camera, Workspace contents, script states, and recent logs |
 | `get_runtime_tree` | Reads a bounded runtime Explorer tree with selected properties and attributes |
+| `start_video_recording` | Records the selected Studio window to MP4 on the paired Windows host |
+| `stop_video_recording` | Finalizes the active Studio recording and returns its saved path and duration |
 | `get_script_references` | Finds literal source-text references to an Instance; dynamic references are not resolved |
 | `get_remote_events` | Lists RemoteEvents, UnreliableRemoteEvents, and RemoteFunctions |
 
