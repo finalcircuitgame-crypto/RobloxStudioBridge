@@ -152,6 +152,9 @@ Use `list_studio_sessions` to see connected windows, place names, PlaceIds, sess
 | `get_errors` | Filters captured Output entries to errors and warnings |
 | `get_client_output` | Returns OUTPUT-level Studio messages; source attribution is not guaranteed by LogService |
 | `get_test_results` | Returns test status and captured logs, not an internal TestService result object |
+| `get_test_status` | Reports Edit vs. Play/Run test-session state |
+| `get_runtime_snapshot` | Reads visible runtime state, players, character positions, camera, Workspace contents, script states, and recent logs |
+| `get_runtime_tree` | Reads a bounded runtime Explorer tree with selected properties and attributes |
 | `get_script_references` | Finds literal source-text references to an Instance; dynamic references are not resolved |
 | `get_remote_events` | Lists RemoteEvents, UnreliableRemoteEvents, and RemoteFunctions |
 
