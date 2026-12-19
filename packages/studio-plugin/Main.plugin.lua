@@ -521,6 +521,15 @@ local function runtimeTree(instance: Instance, depth: number, maxDepth: number, 
     return node
 end
 
+local function countDescendants(root: Instance, cap: number): number
+    local count = 0
+    for _, _ in ipairs(root:GetDescendants()) do
+        count += 1
+        if count >= cap then break end
+    end
+    return count
+end
+
 local function runtimeSnapshot(): any
     local editModeActive = StudioTestService.EditModeActive
     local playerRows = {}
@@ -690,15 +699,6 @@ local function selectedInstances()
         table.insert(result, { name = instance.Name, className = instance.ClassName, path = fullPath(instance) })
     end
     return result
-end
-
-local function countDescendants(root: Instance, cap: number): number
-    local count = 0
-    for _, _ in ipairs(root:GetDescendants()) do
-        count += 1
-        if count >= cap then break end
-    end
-    return count
 end
 
 local function handle(requestData: any): any
