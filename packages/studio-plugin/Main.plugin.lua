@@ -1325,15 +1325,17 @@ end)
 local commandBusy = false
 
 local function postCommandResult(payload: any, tool: string)
-    local posted, postError = request("POST", "/v1/plugin/result", payload)
-    if not posted then
-        connected = false
-        setStatus("RESULT DELIVERY FAILED", false, tostring(postError))
-        addDiagnostic("Could not return command result: " .. tostring(postError))
-    else
-        addDiagnostic("Command completed: " .. tostring(tool))
-    end
     commandBusy = false
+    task.spawn(function()
+        local posted, postError = request("POST", "/v1/plugin/result", payload)
+        if not posted then
+            connected = false
+            setStatus("RESULT DELIVERY FAILED", false, tostring(postError))
+            addDiagnostic("Could not return command result: " .. tostring(postError))
+        else
+            addDiagnostic("Command completed: " .. tostring(tool))
+        end
+    end)
 end
 
 task.spawn(function()
