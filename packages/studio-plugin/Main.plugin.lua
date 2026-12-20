@@ -1319,35 +1319,62 @@ task.spawn(function()
     end
 end)
 
--- Polling is its own worker and remains active when the dock widget is hidden.
--- The session ID is always sent so multiple Studio windows cannot steal jobs.
+-- Polling remains responsive even when a command yields. In particular,
+-- execute_luau can run user code that waits indefinitely; handling it inline
+-- used to suspend this worker forever, leaving every later script_read queued.
+local commandBusy = false
+
+local function postCommandResult(payload: any, tool: string)
+    local posted, postError = request("POST", "/v1/plugin/result", payload)
+    if not posted then
+        connected = false
+        setStatus("RESULT DELIVERY FAILED", false, tostring(postError))
+        addDiagnostic("Could not return command result: " .. tostring(postError))
+    else
+        addDiagnostic("Command completed: " .. tostring(tool))
+    end
+    commandBusy = false
+end
+
 task.spawn(function()
     while true do
         task.wait(POLL_INTERVAL)
-        if #token >= 32 and connected then
+        if #token >= 32 and connected and not commandBusy then
             local ok, job = request("GET", "/v1/plugin/next?studioId=" .. HttpService:UrlEncode(studioId))
             if not ok then
                 connected = false
                 setStatus("POLL FAILED", false, tostring(job))
                 addDiagnostic("Command poll failed: " .. tostring(job))
             elseif type(job) == "table" and type(job.id) == "string" then
+                commandBusy = true
                 addDiagnostic("Received MCP command: " .. tostring(job.tool))
-                local success, result = pcall(handle, job)
-                local payload
-                if success then
-                    payload = { id = job.id, ok = true, result = result }
-                else
-                    payload = { id = job.id, ok = false, error = tostring(result) }
-                    addDiagnostic("Command failed: " .. tostring(result))
-                end
-                local posted, postError = request("POST", "/v1/plugin/result", payload)
-                if not posted then
-                    connected = false
-                    setStatus("RESULT DELIVERY FAILED", false, tostring(postError))
-                    addDiagnostic("Could not return command result: " .. tostring(postError))
-                else
-                    addDiagnostic("Command completed: " .. tostring(job.tool))
-                end
+
+                local finished = false
+                local commandThread = task.spawn(function()
+                    local success, result = pcall(handle, job)
+                    if finished then return end
+                    finished = true
+                    local payload
+                    if success then
+                        payload = { id = job.id, ok = true, result = result }
+                    else
+                        payload = { id = job.id, ok = false, error = tostring(result) }
+                        addDiagnostic("Command failed: " .. tostring(result))
+                    end
+                    postCommandResult(payload, tostring(job.tool))
+                end)
+
+                task.delay(35, function()
+                    if finished then return end
+                    finished = true
+                    pcall(task.cancel, commandThread)
+                    addDiagnostic("Command timed out after 35 seconds and was cancelled: " .. tostring(job.tool))
+                    postCommandResult({
+                        id = job.id,
+                        ok = false,
+                        error = "Studio command timed out after 35 seconds and was cancelled. Retry the operation."
+                    }, tostring(job.tool))
+                end)
             end
         end
     end
