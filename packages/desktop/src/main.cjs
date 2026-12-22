@@ -389,6 +389,69 @@ ipcMain.handle("bridge:get-status", async () => {
   };
 });
 
+ipcMain.handle("bridge:start-agent-only", async () => {
+  const legacy = await readLegacyConfig();
+  const managedSecrets = await readSecrets();
+
+  // Existing imported setups can start their bundled agent without touching
+  // the Studio plugin or replacing any of its credentials.
+  if (legacy && !managedSecrets) {
+    const existing = await getAgentHealth(legacy.RSB_TOKEN);
+    if (existing) {
+      return { started: false, relayState: existing.relayState || "unknown", message: "The local agent is already running. No Studio plugin files were changed." };
+    }
+    const deviceId = legacy.RSB_DEVICE_ID || ("legacy-" + randomUUID());
+    startAgent({
+      pluginToken: legacy.RSB_TOKEN,
+      deviceId,
+      agentToken: legacy.RSB_AGENT_TOKEN || undefined,
+      relayUrl: legacy.RSB_RELAY_URL || null
+    });
+    await waitForAgent(legacy.RSB_TOKEN, Boolean(legacy.RSB_RELAY_URL));
+    return { started: true, relayState: legacy.RSB_RELAY_URL ? "connected" : "disabled", message: "Local agent started using your existing setup. The Studio plugin was not installed or changed." };
+  }
+
+  const session = await getSession();
+  if (!session) throw new Error("Sign in first so the agent can pair with your Bridge account. No Studio plugin will be installed.");
+
+  let device = await readDevice();
+  const secrets = managedSecrets ?? {
+    pluginToken: randomBytes(32).toString("base64url"),
+    bootstrapSecret: randomBytes(32).toString("base64url")
+  };
+  if (device.userId && device.userId !== session.user.id) {
+    await stopExistingAgent(secrets.pluginToken);
+    device = { deviceId: randomUUID() };
+  }
+  device = { ...device, userId: session.user.id };
+  await writeDevice(device);
+  await writeSecrets(secrets);
+
+  const healthy = await agentIsHealthy(secrets.pluginToken);
+  const alreadyPaired = await fs.access(agentTokenPath(device.deviceId)).then(() => true).catch(() => false);
+  const pairing = healthy || alreadyPaired ? null : await issuePairingCode(session.access_token, device.deviceId);
+  if (!healthy) {
+    startAgent({
+      pluginToken: secrets.pluginToken,
+      bootstrapSecret: secrets.bootstrapSecret,
+      deviceId: device.deviceId,
+      pairingCode: pairing?.pairingCode
+    });
+  }
+  await waitForAgent(secrets.pluginToken);
+  await writeDevice({ ...device, paired: true });
+
+  return {
+    started: !healthy,
+    relayState: "connected",
+    deviceId: device.deviceId,
+    pairingExpiresAt: pairing?.expiresAt ?? null,
+    message: healthy
+      ? "The local agent is already running. No Studio plugin files were changed."
+      : "Local agent started and paired. No Studio plugin was installed, replaced, or modified."
+  };
+});
+
 ipcMain.handle("bridge:connect-studio", async () => {
   const legacy = await readLegacyConfig();
   const managedSecrets = await readSecrets();
