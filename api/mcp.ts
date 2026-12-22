@@ -33,7 +33,8 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
   if (!deviceId) throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
   const id = randomUUID();
   const createdAt = new Date();
-  const expiresAt = new Date(createdAt.getTime() + 45_000);
+  const timeoutMs = tool === "publish_place" ? 180_000 : 45_000;
+  const expiresAt = new Date(createdAt.getTime() + timeoutMs);
   const { error: insertError } = await db().from("bridge_requests").insert({
     request_id: id, user_id: context.userId, device_id: deviceId, tool_name: tool, args, status: "queued",
     created_at: createdAt.toISOString(), expires_at: expiresAt.toISOString()
@@ -54,7 +55,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
   };
   console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_queued", ...traceDetails }));
   await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", traceDetails, context.userId);
-  const deadline = Date.now() + 40_000;
+  const deadline = Date.now() + (tool === "publish_place" ? 170_000 : 40_000);
   while (Date.now() < deadline) {
     await delay(750);
     const { data, error } = await db().from("bridge_requests")
@@ -111,6 +112,12 @@ function registerTools(server: McpServer, context: RequestContext): void {
   server.tool("select_studio_session", "Choose which connected Roblox Studio window receives subsequent Studio commands. Use a studioId returned by list_studio_sessions.", {
     studioId: z.string().min(1).max(128)
   }, async (args) => ({ content: [{ type: "text", text: JSON.stringify(await callStudio("select_studio_session", args, context), null, 2) }] }));
+  server.tool("publish_place", "Publish the selected Roblox place using Roblox Studio's native MCP publishing capability. This updates the live experience. Requires confirm=true; Roblox Studio must have its native MCP server enabled and publishing permission granted.", {
+    confirm: z.literal(true),
+    studioId: z.string().min(1).max(128).optional()
+  }, async (args) => ({
+    content: [{ type: "text", text: JSON.stringify(await callStudio("publish_place", args, context), null, 2) }]
+  }));
   server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
     content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state", {}, context), null, 2) }]
   }));
