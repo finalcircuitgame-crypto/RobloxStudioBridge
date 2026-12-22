@@ -224,9 +224,9 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
       protocolVersion: "2025-03-26",
       capabilities: {},
       clientInfo: { name: "RobloxStudioBridge", version: "0.2.0" }
-    });
+    }, 8_000);
     child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-    const listed = await rpc("tools/list", {});
+    const listed = await rpc("tools/list", {}, 8_000);
     const nativeTools = Array.isArray(listed?.tools) ? listed.tools : [];
     const listTool = nativeTools.find((tool: any) => tool?.name === "list_roblox_studios");
     const publishTool = nativeTools.find((tool: any) => tool?.name === "publish_place")
@@ -234,7 +234,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     if (!listTool) throw new Error("Roblox Studio's native MCP server does not expose list_roblox_studios. Update Roblox Studio and enable its MCP server.");
     if (!publishTool) throw new Error("Roblox Studio's native MCP server is connected, but this Studio build does not expose a place-publishing tool. Update Roblox Studio to a build with agent publishing support.");
 
-    const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 20_000);
+    const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
     if (studioListResult?.isError) {
       const details = (studioListResult.content ?? []).map((item: any) => item.text ?? "").join("\n");
       throw new Error("Could not identify the native Studio session: " + (details || "list_roblox_studios failed."));
@@ -271,7 +271,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     }
     const missing = required.filter((key) => !(key in args));
     if (missing.length) throw new Error("Native publishing tool " + publishTool.name + " requires unsupported fields (" + missing.join(", ") + "). No publish request was sent.");
-    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 40_000);
+    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 25_000);
     if (result?.isError) {
       const details = (result.content ?? []).map((item: any) => item.text ?? "").join("\n");
       throw new Error(details || "Roblox Studio rejected the publish request.");
