@@ -16,7 +16,7 @@ const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
 const TOKEN = process.env.RSB_TOKEN ?? "";
 const PLUGIN_BOOTSTRAP_SECRET = process.env.RSB_PLUGIN_BOOTSTRAP_SECRET ?? "";
-const REQUEST_TTL_MS = 180_000;
+const REQUEST_TTL_MS = 60_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_COMPLETED = 500;
 
