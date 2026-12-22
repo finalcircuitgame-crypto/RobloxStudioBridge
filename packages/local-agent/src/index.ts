@@ -30,6 +30,7 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 const pending = new Map<string, BridgeRequest>();
 const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
+const publishingStudioIds = new Set<string>();
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
 let selectedSessionFingerprint: string | null = null;
@@ -160,6 +161,8 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
   if (!session.placeId) throw new Error("The selected Studio session has no Roblox Place ID; refusing to publish an unidentified place.");
   if (!process.env.LOCALAPPDATA) throw new Error("LOCALAPPDATA is unavailable; cannot locate Roblox Studio's native MCP server.");
 
+  if (publishingStudioIds.has(studioId)) throw new Error("A publish request is already running for this Studio session.");
+  publishingStudioIds.add(studioId);
   const child = spawn("cmd.exe", ["/d", "/s", "/c", 'call "%LOCALAPPDATA%\\Roblox\\mcp.bat"'], {
     windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
   });
@@ -262,7 +265,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     }
     const missing = required.filter((key) => !(key in args));
     if (missing.length) throw new Error("Native publishing tool " + publishTool.name + " requires unsupported fields (" + missing.join(", ") + "). No publish request was sent.");
-    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 150_000);
+    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 40_000);
     if (result?.isError) {
       const details = (result.content ?? []).map((item: any) => item.text ?? "").join("\n");
       throw new Error(details || "Roblox Studio rejected the publish request.");
@@ -276,6 +279,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     for (const item of pendingNative.values()) clearTimeout(item.timer);
     pendingNative.clear();
     child.kill();
+    publishingStudioIds.delete(studioId);
   }
 }
 
