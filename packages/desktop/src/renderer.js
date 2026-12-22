@@ -43,6 +43,11 @@ $("signOut").addEventListener("click", () => run($("signOut"), async () => {
   message("Signed out.", true);
   await refresh();
 }));
+$("startAgentOnly").addEventListener("click", () => run($("startAgentOnly"), async () => {
+  const result = await window.bridge.startAgentOnly();
+  message(result.message, true);
+  await refresh();
+}));
 $("connectStudio").addEventListener("click", () => run($("connectStudio"), async () => {
   const result = await window.bridge.connectStudio();
   message(`Setup complete. Plugin installed at ${result.pluginPath}. ${result.instruction}`, true);
