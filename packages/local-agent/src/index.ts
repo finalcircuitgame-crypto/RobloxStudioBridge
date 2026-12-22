@@ -163,9 +163,15 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
 
   if (publishingStudioIds.has(studioId)) throw new Error("A publish request is already running for this Studio session.");
   publishingStudioIds.add(studioId);
-  const child = spawn("cmd.exe", ["/d", "/s", "/c", 'call "%LOCALAPPDATA%\\Roblox\\mcp.bat"'], {
-    windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
-  });
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("cmd.exe", ["/d", "/s", "/c", 'call "%LOCALAPPDATA%\\Roblox\\mcp.bat"'], {
+      windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
+    });
+  } catch (error) {
+    publishingStudioIds.delete(studioId);
+    throw error;
+  }
   let stderr = "";
   let buffer = "";
   let nextId = 0;
