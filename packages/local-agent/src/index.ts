@@ -16,7 +16,7 @@ const HOST = process.env.RSB_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RSB_PORT ?? 32145);
 const TOKEN = process.env.RSB_TOKEN ?? "";
 const PLUGIN_BOOTSTRAP_SECRET = process.env.RSB_PLUGIN_BOOTSTRAP_SECRET ?? "";
-const REQUEST_TTL_MS = 30_000;
+const REQUEST_TTL_MS = 60_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_COMPLETED = 500;
 
@@ -30,6 +30,7 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 const pending = new Map<string, BridgeRequest>();
 const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
+const publishingStudioIds = new Set<string>();
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
 let selectedSessionFingerprint: string | null = null;
@@ -150,6 +151,142 @@ async function captureStudioScreenshot(studioId: string): Promise<unknown> {
     captureMethod: "Windows FFmpeg gdigrab",
     savedPath: outputPath
   };
+}
+
+
+async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown> {
+  if (process.platform !== "win32") throw new Error("Native Roblox Studio publishing is currently supported by the Windows Bridge agent only.");
+  const session = studios.get(studioId);
+  if (!session || Date.now() - session.lastSeenAt > SESSION_TTL_MS) throw new Error("The selected Roblox Studio session is offline.");
+  if (!session.placeId) throw new Error("The selected Studio session has no Roblox Place ID; refusing to publish an unidentified place.");
+  if (!process.env.LOCALAPPDATA) throw new Error("LOCALAPPDATA is unavailable; cannot locate Roblox Studio's native MCP server.");
+
+  if (publishingStudioIds.has(studioId)) throw new Error("A publish request is already running for this Studio session.");
+  publishingStudioIds.add(studioId);
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("cmd.exe", ["/d", "/s", "/c", 'call "%LOCALAPPDATA%\\Roblox\\mcp.bat"'], {
+      windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
+    });
+  } catch (error) {
+    publishingStudioIds.delete(studioId);
+    throw error;
+  }
+  let stderr = "";
+  let buffer = "";
+  let nextId = 0;
+  const pendingNative = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const failPending = (error: Error) => {
+    for (const item of pendingNative.values()) { clearTimeout(item.timer); item.reject(error); }
+    pendingNative.clear();
+  };
+  child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-6000); });
+  child.stdout?.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+      if (!line) continue;
+      let message: any;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (message.id === undefined) continue;
+      const waiter = pendingNative.get(Number(message.id));
+      if (!waiter) continue;
+      pendingNative.delete(Number(message.id));
+      clearTimeout(waiter.timer);
+      if (message.error) waiter.reject(new Error(message.error.message || ("Native Studio MCP error " + (message.error.code ?? "unknown") + ".")));
+      else waiter.resolve(message.result);
+    }
+  });
+  child.once("error", (error) => failPending(new Error("Could not start Roblox Studio's native MCP server: " + error.message)));
+  child.once("exit", (code) => failPending(new Error("Roblox Studio's native MCP server exited (" + code + "). " + (stderr || "Check that Studio's MCP server is enabled in Assistant settings."))));
+
+  const rpc = (method: string, params?: Record<string, unknown>, timeoutMs = 20_000): Promise<any> => {
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pendingNative.delete(id); reject(new Error("Timed out waiting for native Studio MCP method " + method + ".")); }, timeoutMs);
+      pendingNative.set(id, { resolve, reject, timer });
+      const payload: Record<string, unknown> = { jsonrpc: "2.0", id, method };
+      if (params !== undefined) payload.params = params;
+      child.stdin?.write(JSON.stringify(payload) + "\n", (error) => {
+        if (error) {
+          const waiter = pendingNative.get(id);
+          if (waiter) { pendingNative.delete(id); clearTimeout(waiter.timer); reject(error); }
+        }
+      });
+    });
+  };
+
+  try {
+    await rpc("initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "RobloxStudioBridge", version: "0.2.0" }
+    }, 8_000);
+    child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    const listed = await rpc("tools/list", {}, 8_000);
+    const nativeTools = Array.isArray(listed?.tools) ? listed.tools : [];
+    const listTool = nativeTools.find((tool: any) => tool?.name === "list_roblox_studios");
+    const publishTool = nativeTools.find((tool: any) => tool?.name === "publish_place")
+      ?? nativeTools.find((tool: any) => typeof tool?.name === "string" && /publish/i.test(tool.name) && /place/i.test(tool.name));
+    if (!listTool) throw new Error("Roblox Studio's native MCP server does not expose list_roblox_studios. Update Roblox Studio and enable its MCP server.");
+    if (!publishTool) throw new Error("Roblox Studio's native MCP server is connected, but this Studio build does not expose a place-publishing tool. Update Roblox Studio to a build with agent publishing support.");
+
+    const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
+    if (studioListResult?.isError) {
+      const details = (studioListResult.content ?? []).map((item: any) => item.text ?? "").join("\n");
+      throw new Error("Could not identify the native Studio session: " + (details || "list_roblox_studios failed."));
+    }
+    const nativeText = (studioListResult?.content ?? []).filter((item: any) => typeof item.text === "string").map((item: any) => item.text).join("\n");
+    let nativeData: any = studioListResult?.structuredContent ?? null;
+    if (!nativeData && nativeText) { try { nativeData = JSON.parse(nativeText); } catch { /* native tool may return prose */ } }
+    const matches: any[] = [];
+    const visit = (value: any) => {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) { for (const nested of value) visit(nested); return; }
+      const nativePlaceId = Number(value.place_id ?? value.placeId ?? value.PlaceId);
+      const nativeId = value.studio_id ?? value.studioId ?? value.id;
+      if (nativePlaceId === session.placeId && typeof nativeId === "string") matches.push(value);
+      for (const nested of Object.values(value)) visit(nested);
+    };
+    visit(nativeData);
+    const unique = [...new Map(matches.map((item) => [String(item.studio_id ?? item.studioId ?? item.id), item])).values()];
+    if (unique.length !== 1) {
+      throw new Error(unique.length === 0
+        ? "Native Studio MCP did not report selected Place ID " + session.placeId + ". Refusing to publish a different place."
+        : "More than one native Studio window is open for Place ID " + session.placeId + ". Refusing to guess which one to publish.");
+    }
+    const nativeStudioId = String(unique[0].studio_id ?? unique[0].studioId ?? unique[0].id);
+    const schema = publishTool.inputSchema ?? {};
+    const properties = schema.properties ?? {};
+    const required = Array.isArray(schema.required) ? schema.required as string[] : [];
+    const args: Record<string, unknown> = {};
+    for (const key of Object.keys(properties)) {
+      if (key === "studio_id" || key === "studioId") args[key] = nativeStudioId;
+      else if (key === "place_id" || key === "placeId") args[key] = session.placeId;
+      else if (key === "confirm" || key === "confirmed" || key === "confirmation") args[key] = true;
+      else if (key === "published") args[key] = true;
+    }
+    const missing = required.filter((key) => !(key in args));
+    if (missing.length) throw new Error("Native publishing tool " + publishTool.name + " requires unsupported fields (" + missing.join(", ") + "). No publish request was sent.");
+    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 25_000);
+    if (result?.isError) {
+      const details = (result.content ?? []).map((item: any) => item.text ?? "").join("\n");
+      throw new Error(details || "Roblox Studio rejected the publish request.");
+    }
+    return {
+      published: true, placeId: session.placeId, placeName: session.placeName ?? null,
+      nativeTool: publishTool.name, bridgeStudioId: studioId, nativeStudioId,
+      result: result?.structuredContent ?? result?.content ?? result
+    };
+  } finally {
+    for (const item of pendingNative.values()) clearTimeout(item.timer);
+    pendingNative.clear();
+    child.kill();
+    publishingStudioIds.delete(studioId);
+  }
 }
 
 async function startVideoRecording(): Promise<unknown> {
@@ -387,6 +524,17 @@ const server = createServer(async (req, res) => {
       }
       const now = Date.now();
       const id = randomUUID();
+      if (body.tool === "publish_place") {
+        if (body.args.confirm !== true) return send(res, 400, { error: "publish_place requires confirm=true because it updates the live Roblox experience." });
+        const target = typeof body.args.studioId === "string" ? body.args.studioId : selectedStudioId;
+        const session = target ? studios.get(target) : undefined;
+        if (!target || !session || Date.now() - session.lastSeenAt > SESSION_TTL_MS) return send(res, 409, { error: "No online Studio session is selected. Select the exact place before publishing." });
+        const item: BridgeRequest = { id, protocolVersion: 1, tool: body.tool, args: body.args, createdAt: now, expiresAt: now + REQUEST_TTL_MS, targetStudioId: target };
+        void publishThroughNativeStudioMcp(target)
+          .then((result) => completed.set(id, { id, ok: true, result }))
+          .catch((error) => completed.set(id, { id, ok: false, error: error instanceof Error ? error.message : "Native Studio publish failed." }));
+        return send(res, 202, item);
+      }
       try {
         const controlResult = handleSessionTool(body.tool, body.args);
         if (controlResult !== undefined) {
@@ -596,7 +744,12 @@ async function processRemoteJob(job: BridgeRequest): Promise<void> {
   let controlResult: unknown;
   try {
     if (["start_video_recording", "stop_video_recording", "stop_test"].includes(job.tool)) controlResult = await runHostControl(job.tool);
-    else controlResult = handleSessionTool(job.tool, job.args);
+    else if (job.tool === "publish_place") {
+      if (job.args.confirm !== true) throw new Error("publish_place requires confirm=true because it updates the live Roblox experience.");
+      const target = typeof job.args.studioId === "string" ? job.args.studioId : selectedStudioId;
+      if (!target || !studios.has(target) || Date.now() - studios.get(target)!.lastSeenAt > SESSION_TTL_MS) throw new Error("No online Studio session is selected. Select the exact place before publishing.");
+      controlResult = await publishThroughNativeStudioMcp(target);
+    } else controlResult = handleSessionTool(job.tool, job.args);
   }
   catch (error) {
     completed.set(job.id, { id: job.id, ok: false, error: error instanceof Error ? error.message : "Session operation failed." });

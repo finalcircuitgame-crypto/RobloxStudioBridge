@@ -2,6 +2,7 @@ export const PROTOCOL_VERSION = 1;
 
 export const TOOL_NAMES = [
   "list_studio_sessions",
+  "publish_place",
   "select_studio_session",
   "get_studio_state",
   "get_explorer_tree",
