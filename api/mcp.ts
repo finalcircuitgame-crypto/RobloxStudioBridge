@@ -33,7 +33,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
   if (!deviceId) throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
   const id = randomUUID();
   const createdAt = new Date();
-  const timeoutMs = tool === "publish_place" ? 180_000 : 45_000;
+  const timeoutMs = tool === "publish_place" ? 55_000 : 45_000;
   const expiresAt = new Date(createdAt.getTime() + timeoutMs);
   const { error: insertError } = await db().from("bridge_requests").insert({
     request_id: id, user_id: context.userId, device_id: deviceId, tool_name: tool, args, status: "queued",
@@ -55,7 +55,7 @@ async function callStudioInternal(tool: string, args: Record<string, unknown>, c
   };
   console.info("[RSB:TRACE]", JSON.stringify({ event: "studio_tool_queued", ...traceDetails }));
   await logDiagnostic("INFO", "mcp", "mcp.studio_request_started", "MCP tool request queued for Roblox Studio.", traceDetails, context.userId);
-  const deadline = Date.now() + (tool === "publish_place" ? 170_000 : 40_000);
+  const deadline = Date.now() + (tool === "publish_place" ? 50_000 : 40_000);
   while (Date.now() < deadline) {
     await delay(750);
     const { data, error } = await db().from("bridge_requests")
