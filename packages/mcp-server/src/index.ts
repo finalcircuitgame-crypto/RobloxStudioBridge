@@ -36,7 +36,7 @@ async function callStudio(tool: string, args: Record<string, unknown> = {}): Pro
   if (!created.ok) throw new Error(`Agent rejected request: HTTP ${created.status}`);
   const job = await created.json() as { id: string };
 
-  const deadline = Date.now() + 35_000;
+  const deadline = Date.now() + (tool === "publish_place" ? 55_000 : 35_000);
   while (Date.now() < deadline) {
     await delay(500);
     const response = await request(`${RESULT_PATH}${encodeURIComponent(job.id)}`);
