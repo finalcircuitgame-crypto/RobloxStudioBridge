@@ -54,6 +54,13 @@ async function callStudio(tool: string, args: Record<string, unknown> = {}): Pro
 
 const server = new McpServer({ name: "roblox-studio-bridge", version: "0.1.0" });
 
+server.tool("publish_place", "Publish the selected Roblox place using Roblox Studio's native MCP publishing capability. This updates the live experience. Requires confirm=true; Roblox Studio must have its native MCP server enabled and publishing permission granted.", {
+  confirm: z.literal(true),
+  studioId: z.string().min(1).max(128).optional()
+}, async (args) => ({
+  content: [{ type: "text", text: JSON.stringify(await callStudio("publish_place", args), null, 2) }]
+}));
+
 server.tool("get_studio_state", "Get the connected Roblox Studio session and current place information.", {}, async () => ({
   content: [{ type: "text", text: JSON.stringify(await callStudio("get_studio_state"), null, 2) }]
 }));
