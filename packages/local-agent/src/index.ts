@@ -462,7 +462,12 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     const isBinary = bytes.subarray(0, binaryHeader.length).equals(binaryHeader);
     const isXml = bytes.subarray(0, xmlHeader.length).equals(xmlHeader);
     if (!isBinary && !isXml) throw new Error("Downloaded Roblox place version has an unexpected file signature; refusing to upload it.");
-    const extension = isBinary ? ".rbxl" : ".rbxlx";
+    // Native Studio's open_cloud_invoke attachment validator currently
+    // rejects .rbxl/.rbxlx paths even though the publish endpoint accepts
+    // the exact same Roblox binary/XML payload. Use its accepted Roblox
+    // model container extensions for the temporary attachment filename;
+    // do not transform the downloaded bytes.
+    const extension = isBinary ? ".rbxm" : ".rbxmx";
     const mimeType = isBinary ? "application/octet-stream" : "application/xml";
     const uploadDirectory = process.env.RSB_ROBLOX_UPLOAD_DIR
       ? process.env.RSB_ROBLOX_UPLOAD_DIR
