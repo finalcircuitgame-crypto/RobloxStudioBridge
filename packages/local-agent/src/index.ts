@@ -349,6 +349,11 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     const cloudProperties = cloudSchema.properties ?? {};
     const callOpenCloud = async (method: string, endpoint: string, scopes: string[], filePath?: string, mimeType?: string): Promise<any> => {
       const args: Record<string, unknown> = {};
+      // Studio's Open Cloud tool schema requires the native Studio window ID.
+      // This is distinct from the Bridge session ID used by the relay.
+      for (const key of Object.keys(cloudProperties)) {
+        if (/^studio.?id$/i.test(key)) args[key] = nativeStudioId;
+      }
       if ("method" in cloudProperties) args.method = method;
       if ("endpoint" in cloudProperties) args.endpoint = endpoint;
       if ("scopes" in cloudProperties) args.scopes = scopes;
