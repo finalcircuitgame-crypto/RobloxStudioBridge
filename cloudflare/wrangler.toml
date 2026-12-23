@@ -7,7 +7,10 @@ workers_dev = true
 [assets]
 directory = "../public"
 binding = "ASSETS"
-run_worker_first = true
+# Avoid automatic HTML canonicalization redirects on the login and consent pages.
+html_handling = "none"
+# Keep dynamic routes in the Worker; let ordinary static files be served directly.
+run_worker_first = ["/health", "/api/*", "/login", "/login/", "/oauth/consent", "/oauth/consent/"]
 
 [vars]
 SUPABASE_URL = "https://aqqnwgqjxqjkgpxvlmsk.supabase.co"
