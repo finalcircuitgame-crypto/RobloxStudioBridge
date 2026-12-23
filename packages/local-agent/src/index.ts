@@ -396,9 +396,14 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     const versionNumbers: number[] = [];
     const collectVersions = (value: any): void => {
       if (typeof value === "string") {
+        // Studio's MCP response includes an HTTP status/header preamble
+        // before the JSON body (for example "GET ... -> 200 OK\\n\\n{...}").
         const trimmed = value.trim();
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-          try { collectVersions(JSON.parse(trimmed)); } catch { /* not JSON */ }
+        const jsonStart = Math.min(
+          ...[trimmed.indexOf("{"), trimmed.indexOf("[")].filter(index => index >= 0)
+        );
+        if (Number.isFinite(jsonStart)) {
+          try { collectVersions(JSON.parse(trimmed.slice(jsonStart))); } catch { /* not JSON */ }
         }
         return;
       }
