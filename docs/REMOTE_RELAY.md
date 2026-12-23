@@ -1,14 +1,14 @@
-# Remote relay setup (not deployed)
+# Remote relay setup — Cloudflare Workers + Supabase
 
-This guide prepares the independent bridge for a Vercel + Supabase deployment. Nothing in this repository creates cloud resources automatically.
+The production relay gateway runs on Cloudflare Workers. Supabase remains the durable queue, device registry, pairing-code store, and authentication service. The Windows agent continues to make outbound HTTPS requests; no inbound PC ports are exposed.
 
 ## Architecture
 
 ```text
 Remote MCP client
-  | HTTPS + RSB_MCP_TOKEN
+  | HTTPS + Supabase OAuth access token
   v
-Vercel API routes
+Cloudflare Worker (/api/mcp)
   | server-only Supabase service-role key
   v
 Supabase Postgres durable queue
@@ -17,75 +17,65 @@ Supabase Postgres durable queue
 Windows local agent -> loopback HTTP -> Roblox Studio plugin
 ```
 
-The Studio plugin continues to communicate only with the local agent. The Windows agent polls the relay outbound; no inbound port forwarding or public exposure of the PC is needed.
+## 1. Deploy the Worker
 
-## 1. Create projects manually
+In Cloudflare Workers & Pages, use the existing `robloxstudiobridge` service connected to this repository:
 
-1. Create a Supabase project and a Vercel project connected to this private GitHub repository.
-2. Set the Vercel project root to the repository root.
-3. Apply `supabase/migrations/20261210000100_roblox_studio_bridge_relay.sql` in Supabase SQL editor.
-4. Add the Vercel environment variables below. Never put server secrets in source or client code.
+- Production branch: `main`
+- Root directory: `cloudflare`
+- Build command: `npm install && npm run typecheck`
+- Deploy command: `npm run deploy`
+- Node version: `22`
 
-This repository does not create cloud resources or deployments.
+The isolated Worker package avoids installing the root Electron/desktop workspace.
 
-## 2. Vercel environment variables
+## 2. Configure Worker variables and secrets
 
-- `SUPABASE_URL`: Supabase project URL.
-- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role secret; server-side only.
-- `RSB_MCP_TOKEN`: random secret of at least 32 characters for the MCP client.
-- `RSB_DEFAULT_DEVICE_ID`: paired device ID, e.g. `dev-pc`.
-- `RSB_MCP_ALLOWED_HOSTS`: comma-separated public hostnames accepted by MCP DNS-rebinding protection, e.g. `your-project.vercel.app`.
+Set these under Worker → Settings → Variables and Secrets:
 
-Redeploy after changing environment variables.
+- `SUPABASE_URL`: existing Supabase project URL.
+- `SUPABASE_SERVICE_ROLE_KEY`: existing service-role key (**Secret**; never expose it in client code).
+- `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`: existing public key.
+- `RSB_MCP_ALLOWED_HOSTS`: the Worker hostname only, without scheme or path.
+- `RSB_PUBLIC_ORIGIN`: optional exact public Worker origin; if omitted, the Worker uses the incoming request origin.
+- `RSB_ALLOWED_USER_ID` and `RSB_DEFAULT_DEVICE_ID`: only for the one-device legacy ownership fallback, if the device has not yet been paired to a Supabase user.
 
-## 3. Mint a one-time pairing code
+No new Supabase project or schema is needed. The request queue allowlist migration is tracked in `supabase/migrations`.
 
-Run this in Supabase SQL editor:
+## 3. Point clients at the Worker
 
-```sql
-select public.create_bridge_pairing_code('dev-pc', 10);
-```
+Use the deployed Worker origin for:
 
-The returned code expires in 10 minutes and can be used once. Only its SHA-256 hash is stored.
+- Windows agent: `RSB_RELAY_URL=https://<worker-host>`
+- Remote MCP endpoint: `https://<worker-host>/api/mcp`
+- OAuth protected-resource metadata: `https://<worker-host>/api/mcp/oauth-protected-resource`
 
-## 4. Pair the Windows agent
+The desktop app's bundled relay URL must match the deployed Worker origin before distributing a new installer. The Windows agent uses the same origin and retains its existing per-device token; it does not need to be paired again when only the relay host changes.
 
-The local agent will use these environment variables:
+## 4. Pairing and security
 
-- `RSB_RELAY_URL`: deployed Vercel origin.
-- `RSB_DEVICE_ID`: same device ID used above.
-- `RSB_PAIRING_CODE`: one-time code (first pairing only).
-- `RSB_AGENT_TOKEN`: optional if the local agent has already saved a paired token.
+- Pairing codes are one-use and expire after 10 minutes.
+- The Windows agent stores its device token locally under `.roblox-studio-bridge`.
+- Raw device tokens are not stored in Supabase; only hashes are stored.
+- MCP requests authenticate through Supabase Auth.
+- The MCP client never receives the agent token or service-role key.
+- Keep the local agent bound to loopback; never port-forward it.
 
-On first start, the agent sends the code to `POST /api/v1/pair`, receives a per-device token, and saves it locally under the current user's home directory at `.roblox-studio-bridge/agent-token`. Remove `RSB_PAIRING_CODE` after pairing. The raw token is stored hashed in Supabase and is never printed to the console.
+## Worker routes
 
-## 5. Remote MCP clients
+- `GET /health` and `GET /api/health`
+- `GET /api/public-config`
+- `GET /api/mcp/oauth-protected-resource`
+- `POST|GET|DELETE /api/mcp` — stateless Streamable HTTP MCP endpoint
+- `POST /api/v1/pair` and `POST /api/v1/pairing-codes`
+- `POST /api/v1/agent/next` and `POST /api/v1/agent/result`
+- `POST /api/v1/mcp/requests` and `GET /api/v1/mcp/results/:id`
 
-The gateway exposes a real Streamable HTTP MCP endpoint at `https://your-project.vercel.app/api/mcp`. Configure an MCP client that supports remote Streamable HTTP with that URL and a bearer token using `RSB_MCP_TOKEN`. The MCP client never receives the agent token or Supabase service-role key.
+## Cutover checklist
 
-The repository also keeps a stdio MCP server. For that process, set `RSB_RELAY_URL` and `RSB_MCP_TOKEN`; it uses the REST queue endpoints internally. `RSB_DEVICE_ID` is needed by the Windows agent, not by the MCP client.
-
-## API routes
-
-- `POST /api/mcp` — remote Streamable HTTP MCP endpoint (stateless; bearer-token authenticated)
-- `GET /api/health`
-- `POST /api/v1/pair`
-- `POST /api/v1/agent/next`
-- `POST /api/v1/agent/result`
-- `POST /api/v1/mcp/requests`
-- `GET /api/v1/mcp/results/:id`
-
-Responses use `Cache-Control: no-store`. Relay tables have RLS enabled, and anon/authenticated access is revoked. Only server-side service-role calls can access them.
-
-## Queue and security behavior
-
-- Requests expire after 45 seconds.
-- Agent claims use a 30-second lease. An abandoned claim can be retried before request expiry.
-- Pairing codes are one-use and expire.
-- Agent tokens are random, device-specific, and stored hashed.
-- Keep the local agent bound to `127.0.0.1`; never port-forward it or embed secrets in the Studio plugin.
-- Rotate a device token by minting a new pairing code and pairing again.
-
-## Remaining integration work
-
-The Windows agent outbound relay worker and MCP server remote transport are implemented. They still need a dependency install/build, SQL migration validation, and end-to-end test against a real Vercel/Supabase deployment before production use.
+1. Deploy the Worker and verify `/health`.
+2. Verify `/api/public-config` returns the expected public Supabase URL/key.
+3. Complete the MCP OAuth handshake and list tools.
+4. Confirm the Windows agent reports connected to the new Worker.
+5. Run a read-only Studio tool end-to-end.
+6. Only after those checks pass, update the desktop app's bundled relay URL and remove the old Vercel deployment/configuration.
