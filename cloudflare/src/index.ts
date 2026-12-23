@@ -1,5 +1,6 @@
+import { handleMcp } from "./mcp";
 interface Env {
-  SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; SUPABASE_ANON_KEY?: string;
+  SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; SUPABASE_ANON_KEY?: string; SUPABASE_PUBLISHABLE_KEY?: string;
   RSB_ALLOWED_USER_ID?: string; RSB_DEFAULT_DEVICE_ID?: string; RSB_PUBLIC_ORIGIN?: string;
 }
 type Json = Record<string, any>;
@@ -97,7 +98,7 @@ async function route(env:Env,req:Request):Promise<Response>{
   await db(env,"bridge_requests?request_id=eq."+id+"&user_id=eq."+encodeURIComponent(userId)+"&result_read_at=is.null",{method:"PATCH",body:JSON.stringify({result_read_at:new Date().toISOString()})});
   return row.status==="failed"?json({id,ok:false,error:row.error}):json({id,ok:true,result:row.result});
  }
- if(path==="/api/mcp"&&method==="POST")return json({error:"MCP Streamable HTTP handler is not installed yet. Keep clients on the existing gateway."},501);
+ if(path==="/api/mcp")return await handleMcp(req,env);
  return json({error:"Not found"},404);
 }
 export default {async fetch(req:Request,env:Env):Promise<Response>{try{return await route(env,req);}catch(error){console.error("[RSB:Cloudflare]",error);return json({error:"Relay request failed"},500);}}};
