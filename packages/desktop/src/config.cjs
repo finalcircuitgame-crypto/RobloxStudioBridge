@@ -3,6 +3,6 @@
 module.exports = {
   supabaseUrl: "https://aqqnwgqjxqjkgpxvlmsk.supabase.co",
   supabasePublishableKey: "sb_publishable_LiLPoHFNZS-rUsUbuK7mTQ_W7bzvFwF",
-  relayUrl: "https://roblox-studio-bridge.vercel.app",
+  relayUrl: "https://robloxstudiobridge.finalcircuit-game.workers.dev",
   localAgentPort: 32145
 };
