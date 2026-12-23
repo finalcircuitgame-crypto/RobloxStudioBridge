@@ -292,6 +292,7 @@ app.whenReady().then(async () => {
   supabase = createClient(config.supabaseUrl, config.supabasePublishableKey, {
     auth: { storage: secureAuthStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
   });
+  installApplicationMenu();
   createWindow();
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
