@@ -9,7 +9,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const status=document.querySelector("#status"),approve=document.querySelector("#approve"),deny=document.querySelector("#deny");
 const params=new URLSearchParams(location.search),authorizationId=params.get("authorization_id");
-const goLogin=()=>{const u=new URL("/login",location.origin);u.searchParams.set("returnTo","/oauth/consent");if(authorizationId)u.searchParams.set("authorization_id",authorizationId);location.replace(u.toString())};
+const goLogin=()=>{const u=new URL("/login",location.origin);u.searchParams.set("returnTo","/oauth/consent");u.searchParams.set("force","1");if(authorizationId)u.searchParams.set("authorization_id",authorizationId);location.replace(u.toString())};
 try{
  if(!authorizationId)throw new Error("Missing authorization request. Return to ChatGPT and try connecting again.");
  const cfg=await fetch("/api/public-config").then(async r=>{if(!r.ok)throw new Error("The sign-in service is not configured.");return r.json()});
