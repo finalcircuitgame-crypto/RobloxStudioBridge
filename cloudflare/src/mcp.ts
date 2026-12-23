@@ -70,7 +70,7 @@ function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
     if (/token|secret|password|authorization|cookie|credential|code/i.test(key)) {
       safe[key] = "[REDACTED]";
     } else if (key === "source" && typeof value === "string") {
-      safe.source = { redacted: true, bytes: Buffer.byteLength(value, "utf8") };
+      safe.source = { redacted: true, bytes: new TextEncoder().encode(value).length };
     } else if (value && typeof value === "object" && !Array.isArray(value)) {
       safe[key] = summarizeArgs(value as Record<string, unknown>);
     } else if (Array.isArray(value)) {
@@ -84,7 +84,7 @@ function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   return safe;
 }
 
-function registerTools(server: McpServer, context: RequestContext): void {
+function registerTools(server: McpServer, context: RequestContext, env: Env): void {
   server.tool("get_diagnostics", "Read recent RobloxStudioBridge service diagnostics, including OAuth validation, relay, MCP, and connection failures. Secrets and credentials are redacted. This tool can only show events recorded by the gateway; Supabase-managed OAuth authorization-code exchange internals may not be available here.", {
     limit: z.number().int().min(1).max(100).default(50)
   }, async (args) => {
