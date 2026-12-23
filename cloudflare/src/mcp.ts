@@ -32,40 +32,39 @@ async function resolveDeviceForUser(env:Env,userId:string):Promise<string|null>{
  const claimed=await rest(env,"bridge_devices?device_id=eq."+encodeURIComponent(env.RSB_DEFAULT_DEVICE_ID)+"&user_id=is.null",{method:"PATCH",body:JSON.stringify({user_id:userId})});
  return claimed?.[0]?.device_id??null;
 }
-async function callStudioInternal(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
+async function queueStudioRequest(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
  const deviceId=await resolveDeviceForUser(env,context.userId);
  if(!deviceId)throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
  const id=crypto.randomUUID(),createdAt=new Date(),timeoutMs=tool==="publish_place"?55000:45000,expiresAt=new Date(createdAt.getTime()+timeoutMs);
  await rest(env,"bridge_requests",{method:"POST",body:JSON.stringify({request_id:id,user_id:context.userId,device_id:deviceId,tool_name:tool,args,status:"queued",created_at:createdAt.toISOString(),expires_at:expiresAt.toISOString()})});
- const startedAt=Date.now(),traceDetails={tool,requestId:id,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,origin:context.origin,host:context.host,mcpMethod:context.mcpMethod,model:"not exposed by MCP client",args:summarizeArgs(args)};
+ const traceDetails={tool,requestId:id,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,origin:context.origin,host:context.host,mcpMethod:context.mcpMethod,model:"not exposed by MCP client",args:summarizeArgs(args)};
  console.info("[RSB:TRACE]",JSON.stringify({event:"studio_tool_queued",...traceDetails}));
  await logDiagnostic(env,"INFO","mcp","mcp.studio_request_started","MCP tool request queued for Roblox Studio.",traceDetails,context.userId);
- const deadline=Date.now()+(tool==="publish_place"?50000:40000);
- while(Date.now()<deadline){
-  // Keep the worst-case Supabase request count below Cloudflare's per-invocation
-  // subrequest ceiling. At 750ms, a 40s wait can issue 53 reads by itself.
-  await new Promise(resolve=>setTimeout(resolve,1250));
-  const rows=await rest(env,"bridge_requests?select=status,result,error,expires_at,result_read_at&request_id=eq."+id+"&user_id=eq."+encodeURIComponent(context.userId)+"&limit=1");
-  const data=rows?.[0];if(!data)throw new Error("Studio request expired or disappeared.");
-  if(data.status==="completed"||data.status==="failed"){
-   if(data.result_read_at)throw new Error("Studio result was already collected.");
-   await rest(env,"bridge_requests?request_id=eq."+id+"&user_id=eq."+encodeURIComponent(context.userId)+"&result_read_at=is.null",{method:"PATCH",body:JSON.stringify({result_read_at:new Date().toISOString()})});
-   if(data.status==="failed")throw new Error(data.error??"Studio operation failed.");
-   const completed={...traceDetails,durationMs:Date.now()-startedAt,outcome:"success"};
-   console.info("[RSB:TRACE]",JSON.stringify({event:"studio_tool_completed",...completed}));
-   await logDiagnostic(env,"INFO","mcp","mcp.studio_request_completed","Roblox Studio returned a successful tool result.",completed,context.userId);
-   return data.result;
-  }
-  if(new Date(data.expires_at).getTime()<=Date.now())throw new Error("Studio request expired. Check that the Windows agent and Studio plugin are running.");
+ // Return immediately. The caller checks the result in a separate MCP invocation,
+ // so every Worker invocation uses only a handful of Supabase subrequests.
+ return {status:"queued",requestId:id,tool,expiresAt:expiresAt.toISOString(),nextStep:"Call wait_for_studio_request with this requestId. If it is still pending, call again after a short delay."};
+}
+async function waitForStudioRequest(env:Env,requestId:string,context:RequestContext):Promise<unknown>{
+ const rows=await rest(env,"bridge_requests?select=status,result,error,expires_at,result_read_at,tool_name&request_id=eq."+encodeURIComponent(requestId)+"&user_id=eq."+encodeURIComponent(context.userId)+"&limit=1");
+ const data=rows?.[0];
+ if(!data)throw new Error("Studio request was not found for this account.");
+ if(data.result_read_at)throw new Error("Studio result was already collected.");
+ if(data.status!=="completed"&&data.status!=="failed"){
+  if(new Date(data.expires_at).getTime()<=Date.now())return {status:"expired",requestId};
+  return {status:"pending",requestId,tool:data.tool_name,expiresAt:data.expires_at,retryAfterMs:1000};
  }
- throw new Error("Timed out waiting for Roblox Studio.");
+ const claimed=await rest(env,"bridge_requests?request_id=eq."+encodeURIComponent(requestId)+"&user_id=eq."+encodeURIComponent(context.userId)+"&result_read_at=is.null",{method:"PATCH",body:JSON.stringify({result_read_at:new Date().toISOString()})});
+ if(!claimed?.length)throw new Error("Studio result was already collected.");
+ if(data.status==="failed")return {status:"failed",requestId,error:data.error??"Studio operation failed."};
+ const completed={tool:data.tool_name,requestId,durationMs:undefined,outcome:"success"};
+ await logDiagnostic(env,"INFO","mcp","mcp.studio_request_completed","Roblox Studio returned a successful tool result.",completed,context.userId);
+ return {status:"completed",requestId,result:data.result};
 }
 async function callStudio(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
- try{return await callStudioInternal(env,tool,args,context);}catch(error){
+ try{return await queueStudioRequest(env,tool,args,context);}catch(error){
   await logDiagnostic(env,"ERROR","mcp","mcp.studio_request_failed",error instanceof Error?error.message:"Unknown Studio request failure.",{tool,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,args:summarizeArgs(args),outcome:"failure"},context.userId);throw error;
  }
 }
-
 function summarizeArgs(args: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -101,6 +100,15 @@ function registerTools(server: McpServer, context: RequestContext, env: Env): vo
     }
   });
 
+  server.tool("wait_for_studio_request", "Check the status of a queued Roblox Studio command. If status is pending, call this tool again after retryAfterMs. When completed, read the result field. A request can only be collected once.", {
+    requestId: z.string().uuid()
+  }, async (args) => {
+    try {
+      return { content: [{ type: "text", text: JSON.stringify(await waitForStudioRequest(env, args.requestId, context), null, 2) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "Could not read Studio request result." }] };
+    }
+  });
   server.tool("list_studio_sessions", "List connected Roblox Studio windows, their open places, and the currently selected session.", {}, async () => ({
     content: [{ type: "text", text: JSON.stringify(await callStudio(env, "list_studio_sessions", {}, context), null, 2) }]
   }));
