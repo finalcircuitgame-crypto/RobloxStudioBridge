@@ -241,7 +241,7 @@ export async function handleMcp(request:Request,env:Env):Promise<Response>{
  }
  const configuredHosts=(env.RSB_MCP_ALLOWED_HOSTS??"")
   .split(",").map(x=>x.trim()).filter(Boolean)
-  .map(value=>{try{return new URL(value.includes("://")?value:"https://"+value).host.toLowerCase();}catch{return value.toLowerCase().replace(/\\/$/,"");}});
+  .map(value=>{try{return new URL(value.includes("://")?value:"https://"+value).host.toLowerCase();}catch{return value.toLowerCase().replace(/\/$/,"");}});
  // A missing optional allowlist must not disable the MCP endpoint entirely.
  // Default to the Worker's configured public origin (or the request URL on workers.dev).
  const canonicalHost=new URL(env.RSB_PUBLIC_ORIGIN??request.url).host.toLowerCase();
