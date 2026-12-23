@@ -31,6 +31,10 @@ const pending = new Map<string, BridgeRequest>();
 const inFlight = new Map<string, BridgeRequest>();
 const completed = new Map<string, BridgeResult>();
 const publishingStudioIds = new Set<string>();
+// Keep the first native MCP stdio process alive for the agent lifetime. It owns
+// StudioMCP's localhost listener; short-lived per-request processes can race it
+// and leave Studio unable to register its named-pipe connection.
+let nativeMcpHostClaimed = false;
 const studios = new Map<string, PluginIdentity>();
 let selectedStudioId: string | null = null;
 let selectedSessionFingerprint: string | null = null;
@@ -163,12 +167,18 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
   if (publishingStudioIds.has(studioId)) throw new Error("A publish request is already running for this Studio session.");
 
   publishingStudioIds.add(studioId);
+  // StudioMCP uses a single localhost listener (127.0.0.1:13469). The first
+  // process must remain alive as its host; spawning and killing a fresh server
+  // for every publish races Studio's periodic registration attempts.
+  const keepNativeMcpHost = !nativeMcpHostClaimed;
+  if (keepNativeMcpHost) nativeMcpHostClaimed = true;
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn("cmd.exe", ["/d", "/c", "call", join(process.env.LOCALAPPDATA, "Roblox", "mcp.bat")], {
       windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
     });
   } catch (error) {
+    if (keepNativeMcpHost) nativeMcpHostClaimed = false;
     publishingStudioIds.delete(studioId);
     throw error;
   }
@@ -201,8 +211,14 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
       else waiter.resolve(message.result);
     }
   });
-  child.once("error", (error) => failPending(new Error("Could not start Roblox Studio's native MCP server: " + error.message)));
-  child.once("exit", (code) => failPending(new Error("Roblox Studio's native MCP server exited (" + code + "). " + (stderr || "Check that Studio's MCP server is enabled in Assistant settings."))));
+  child.once("error", (error) => {
+    if (keepNativeMcpHost) nativeMcpHostClaimed = false;
+    failPending(new Error("Could not start Roblox Studio's native MCP server: " + error.message));
+  });
+  child.once("exit", (code) => {
+    if (keepNativeMcpHost) nativeMcpHostClaimed = false;
+    failPending(new Error("Roblox Studio's native MCP server exited (" + code + "). " + (stderr || "Check that Studio's MCP server is enabled in Assistant settings.")));
+  });
 
   const rpc = (method: string, params?: Record<string, unknown>, timeoutMs = 20_000): Promise<any> => {
     const id = ++nextId;
@@ -263,9 +279,8 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     if (!saveTool) throw new Error("Roblox Studio's native MCP server does not expose save_place. Update or repair the native MCP connection.");
     if (!openCloudTool) throw new Error("Roblox Studio is connected, but its native MCP server does not expose open_cloud_invoke. Enable Studio MCP and restart the Bridge agent.");
 
-    const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
-    const nativeData = decodeResult(studioListResult);
-    const nativeEntries: any[] = [];
+    let nativeData: any = null;
+    let nativeEntries: any[] = [];
     const visit = (value: any) => {
       if (!value || typeof value !== "object") return;
       if (Array.isArray(value)) { for (const nested of value) visit(nested); return; }
@@ -273,7 +288,16 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
       if (typeof nativeId === "string" && nativeId.trim()) nativeEntries.push(value);
       for (const nested of Object.values(value)) visit(nested);
     };
-    visit(nativeData);
+    // A fresh Studio window may take a few seconds to register with the
+    // persistent StudioMCP host. Retry empty discovery responses before failing.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
+      nativeData = decodeResult(studioListResult);
+      nativeEntries = [];
+      visit(nativeData);
+      if (nativeEntries.length > 0 || attempt === 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+    }
 
     // Native Studio MCP versions differ: some expose placeId, while others
     // identify an open Studio by its displayed place name only.
@@ -436,7 +460,9 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
   } finally {
     for (const item of pendingNative.values()) clearTimeout(item.timer);
     pendingNative.clear();
-    child.kill();
+    // Do not terminate the first process: it is the long-lived StudioMCP
+    // listener that Studio registers against. Later stdio clients are proxies.
+    if (!keepNativeMcpHost) child.kill();
     publishingStudioIds.delete(studioId);
   }
 }
