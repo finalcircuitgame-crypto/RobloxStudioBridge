@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, clipboard, dialog } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, safeStorage, shell, clipboard, dialog } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { createClient } = require("@supabase/supabase-js");
 const { spawn } = require("node:child_process");
@@ -212,6 +212,58 @@ function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, 
   });
   child.unref();
   agentProcess = child;
+}
+
+async function checkVersionDate() {
+  const version = app.getVersion();
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/finalcircuitgame-crypto/RobloxStudioBridge/releases/tags/v${encodeURIComponent(version)}`,
+      { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(8000) }
+    );
+    if (!response.ok) {
+      if (response.status === 404) {
+        await dialog.showMessageBox(mainWindow, {
+          type: "info",
+          title: "Version date",
+          message: `Roblox Studio Bridge ${version}`,
+          detail: "GitHub does not have a published release date for this version."
+        });
+        return;
+      }
+      throw new Error(`GitHub returned HTTP ${response.status}.`);
+    }
+    const release = await response.json();
+    const publishedAt = release.published_at || release.created_at;
+    const date = publishedAt
+      ? new Date(publishedAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })
+      : "Not available";
+    await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      title: "Version date",
+      message: `Roblox Studio Bridge ${version}`,
+      detail: `Release date: ${date}${release.html_url ? `\\n\\nRelease: ${release.html_url}` : ""}`
+    });
+  } catch (error) {
+    await dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: "Could not check version date",
+      message: `Installed version: ${version}`,
+      detail: error instanceof Error ? error.message : "Could not retrieve the release date."
+    });
+  }
+}
+
+function installApplicationMenu() {
+  const menu = Menu.buildFromTemplate([
+    {
+      label: "Help",
+      submenu: [
+        { label: "Check Version Date", click: () => { void checkVersionDate(); } }
+      ]
+    }
+  ]);
+  Menu.setApplicationMenu(menu);
 }
 
 function createWindow() {
