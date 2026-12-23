@@ -394,18 +394,37 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
 
     const versions = await callOpenCloud("GET", "/assets/v1/assets/" + session.placeId + "/versions", ["asset:read"]);
     const versionNumbers: number[] = [];
-    const collectVersions = (value: any) => {
+    const collectVersions = (value: any): void => {
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          try { collectVersions(JSON.parse(trimmed)); } catch { /* not JSON */ }
+        }
+        return;
+      }
       if (!value || typeof value !== "object") return;
       if (Array.isArray(value)) { for (const item of value) collectVersions(item); return; }
       for (const [key, nested] of Object.entries(value)) {
         if (/^(versionNumber|version)$/i.test(key) && (typeof nested === "number" || (typeof nested === "string" && /^\d+$/.test(nested)))) {
           versionNumbers.push(Number(nested));
+        } else if (/^(path|name|resourceName)$/i.test(key) && typeof nested === "string") {
+          const match = nested.match(/\/versions\/(\d+)(?:$|[/?])/i);
+          if (match) versionNumbers.push(Number(match[1]));
         } else collectVersions(nested);
       }
     };
     collectVersions(versions);
     const sourceVersion = Math.max(...versionNumbers);
-    if (!Number.isSafeInteger(sourceVersion) || sourceVersion <= 0) throw new Error("Roblox returned no saved place versions; save the place in Studio first.");
+    if (!Number.isSafeInteger(sourceVersion) || sourceVersion <= 0) {
+      const summary = (() => {
+        try {
+          return JSON.stringify(versions, (key, value) =>
+            /token|secret|authorization|downloadurl|location|^url$/i.test(key) ? "[redacted]" : value
+          ).slice(0, 1800);
+        } catch { return String(versions).slice(0, 1800); }
+      })();
+      throw new Error("Could not identify a saved place version in Roblox's asset-version response. Response: " + summary);
+    }
 
     const delivery = await callOpenCloud("GET", "/asset-delivery-api/v1/assetId/" + session.placeId + "/version/" + sourceVersion, ["asset:read"]);
     const downloadUrl = findString(delivery, /^(location|url|downloadUrl)$/i);
