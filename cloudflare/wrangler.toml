@@ -5,4 +5,5 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [vars]
+SUPABASE_URL = "https://aqqnwgqjxqjkgpxvlmsk.supabase.co"
 # Set RSB_PUBLIC_ORIGIN as a Worker secret/variable after deployment.
