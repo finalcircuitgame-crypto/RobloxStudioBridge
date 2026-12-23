@@ -42,7 +42,9 @@ async function callStudioInternal(env:Env,tool:string,args:Record<string,unknown
  await logDiagnostic(env,"INFO","mcp","mcp.studio_request_started","MCP tool request queued for Roblox Studio.",traceDetails,context.userId);
  const deadline=Date.now()+(tool==="publish_place"?50000:40000);
  while(Date.now()<deadline){
-  await new Promise(resolve=>setTimeout(resolve,750));
+  // Keep the worst-case Supabase request count below Cloudflare's per-invocation
+  // subrequest ceiling. At 750ms, a 40s wait can issue 53 reads by itself.
+  await new Promise(resolve=>setTimeout(resolve,1250));
   const rows=await rest(env,"bridge_requests?select=status,result,error,expires_at,result_read_at&request_id=eq."+id+"&user_id=eq."+encodeURIComponent(context.userId)+"&limit=1");
   const data=rows?.[0];if(!data)throw new Error("Studio request expired or disappeared.");
   if(data.status==="completed"||data.status==="failed"){
