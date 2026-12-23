@@ -29,7 +29,7 @@ try{
  if(recoveryMode){
   setRecoveryUI();
  }else{
-  const current=await supabase.auth.getSession();if(current.data.session)target();
+  const current=await supabase.auth.getSession();if(current.data.session&&params.get("force")!=="1")target();
  }
  toggle.addEventListener("click",()=>{signup=!signup;heading.textContent=signup?"Create account":"Sign in";submit.textContent=signup?"Create account":"Sign in";toggle.textContent=signup?"I already have an account":"Create an account";$("#password").autocomplete=signup?"new-password":"current-password";forgot.hidden=signup;status.textContent=""});
  forgot.addEventListener("click",async()=>{
