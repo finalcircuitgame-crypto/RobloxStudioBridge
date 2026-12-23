@@ -1008,7 +1008,7 @@ async function processRemoteJob(job: BridgeRequest): Promise<void> {
     requestId: job.id,
     tool: job.tool,
     args: summarizeToolArgs(job.args),
-    source: "MCP caller via Vercel relay",
+    source: "MCP caller via Cloudflare relay",
     studioDeviceId: DEVICE_ID
   };
   console.info("[RSB:TRACE]", JSON.stringify({ event: "relay_request_received", ...trace }));
