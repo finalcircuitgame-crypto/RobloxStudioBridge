@@ -376,12 +376,15 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
       return decodeResult(await rpc("tools/call", { name: openCloudTool.name, arguments: args }, 45_000));
     };
 
-    const placeDetailsResponse = await fetch("https://games.roblox.com/v1/games/multiget-place-details?placeIds=" + session.placeId, {
+    // multiget-place-details requires Roblox cookie authentication and returns
+    // HTTP 401 from an unauthenticated Bridge agent. Use Roblox's place-to-
+    // universe lookup endpoint instead; it works for subplaces as well.
+    const universeResponse = await fetch("https://apis.roblox.com/universes/v1/places/" + session.placeId + "/universe", {
       signal: AbortSignal.timeout(15_000)
     });
-    if (!placeDetailsResponse.ok) throw new Error("Could not resolve the experience for Place ID " + session.placeId + " (HTTP " + placeDetailsResponse.status + ").");
-    const placeDetails = await placeDetailsResponse.json() as any;
-    const universeId = Number(Array.isArray(placeDetails) ? (placeDetails[0]?.universeId ?? placeDetails[0]?.UniverseId) : (placeDetails?.universeId ?? placeDetails?.UniverseId));
+    if (!universeResponse.ok) throw new Error("Could not resolve the universe for Place ID " + session.placeId + " (HTTP " + universeResponse.status + ").");
+    const universeDetails = await universeResponse.json() as any;
+    const universeId = Number(universeDetails?.universeId ?? universeDetails?.UniverseId);
     if (!Number.isSafeInteger(universeId) || universeId <= 0) throw new Error("Roblox did not return a valid Universe ID for Place ID " + session.placeId + ".");
 
     const versions = await callOpenCloud("GET", "/assets/v1/assets/" + session.placeId + "/versions", ["asset:read"]);
