@@ -1,7 +1,7 @@
 import { handleMcp } from "./mcp";
 interface Env {
   SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; SUPABASE_ANON_KEY?: string; SUPABASE_PUBLISHABLE_KEY?: string;
-  RSB_ALLOWED_USER_ID?: string; RSB_DEFAULT_DEVICE_ID?: string; RSB_PUBLIC_ORIGIN?: string;
+  RSB_ALLOWED_USER_ID?: string; RSB_DEFAULT_DEVICE_ID?: string; RSB_PUBLIC_ORIGIN?: string; ASSETS: Fetcher;
 }
 type Json = Record<string, any>;
 const TOOL_ALLOWLIST = new Set(["get_diagnostics","list_studio_sessions","select_studio_session","publish_place","get_studio_state","get_explorer_tree","get_runtime_snapshot","get_runtime_tree","get_test_status","start_video_recording","stop_video_recording","script_read","script_edit","script_create","execute_luau","get_selection","get_properties","set_properties","create_instance","delete_instance","search_instances","search_scripts","stop_test","capture_screenshot","get_performance_stats","get_instance_path","move_instance","duplicate_instance","create_part","create_model","get_errors","get_client_output","get_test_results","get_script_references","get_remote_events","output_get","play_test"]);
@@ -42,6 +42,14 @@ async function requireAgent(env:Env,req:Request){
 }
 async function route(env:Env,req:Request):Promise<Response>{
  const url=new URL(req.url),path=url.pathname,method=req.method;
+ if((path==="/oauth/consent"||path==="/oauth/consent/")&&method==="GET"){
+  const assetUrl=new URL("/oauth-consent.html",url);assetUrl.search=url.search;
+  return env.ASSETS.fetch(new Request(assetUrl,req));
+ }
+ if((path==="/login"||path==="/login/")&&method==="GET"){
+  const assetUrl=new URL("/login.html",url);assetUrl.search=url.search;assetUrl.hash=url.hash;
+  return env.ASSETS.fetch(new Request(assetUrl,req));
+ }
  if(path==="/health"||path==="/api/health")return json({ok:true,service:"roblox-studio-bridge-relay",provider:"cloudflare-workers"});
  if(path==="/api/public-config"&&method==="GET"){
   if(!env.SUPABASE_URL||!env.SUPABASE_ANON_KEY)return json({error:"Public Supabase configuration is missing"},503);
@@ -99,6 +107,6 @@ async function route(env:Env,req:Request):Promise<Response>{
   return row.status==="failed"?json({id,ok:false,error:row.error}):json({id,ok:true,result:row.result});
  }
  if(path==="/api/mcp")return await handleMcp(req,env);
- return json({error:"Not found"},404);
+ return env.ASSETS.fetch(req);
 }
 export default {async fetch(req:Request,env:Env):Promise<Response>{try{return await route(env,req);}catch(error){console.error("[RSB:Cloudflare]",error);return json({error:"Relay request failed"},500);}}};
