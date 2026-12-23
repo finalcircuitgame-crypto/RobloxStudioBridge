@@ -249,6 +249,16 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     return result;
   };
   const findString = (value: any, keys: RegExp): string | null => {
+    if (typeof value === "string") {
+      // Open Cloud MCP responses may be returned as HTTP text with a JSON
+      // body after the status/header preamble.
+      const trimmed = value.trim();
+      const starts = [trimmed.indexOf("{"), trimmed.indexOf("[")].filter(index => index >= 0);
+      if (starts.length) {
+        try { return findString(JSON.parse(trimmed.slice(Math.min(...starts))), keys); } catch { /* not JSON */ }
+      }
+      return null;
+    }
     if (!value || typeof value !== "object") return null;
     if (Array.isArray(value)) {
       for (const item of value) { const found = findString(item, keys); if (found) return found; }
@@ -433,7 +443,16 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
 
     const delivery = await callOpenCloud("GET", "/asset-delivery-api/v1/assetId/" + session.placeId + "/version/" + sourceVersion, ["asset:read"]);
     const downloadUrl = findString(delivery, /^(location|url|downloadUrl)$/i);
-    if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) throw new Error("Roblox did not return a downloadable URL for saved version " + sourceVersion + ".");
+    if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) {
+      const summary = (() => {
+        try {
+          return JSON.stringify(delivery, (key, value) =>
+            /token|secret|authorization|downloadurl|location|^url$/i.test(key) ? "[redacted]" : value
+          ).slice(0, 1800);
+        } catch { return String(delivery).slice(0, 1800); }
+      })();
+      throw new Error("Roblox did not return a downloadable URL for saved version " + sourceVersion + ". Delivery response: " + summary);
+    }
 
     const download = await fetch(downloadUrl, { signal: AbortSignal.timeout(60_000) });
     if (!download.ok) throw new Error("Could not download saved place version " + sourceVersion + " (HTTP " + download.status + ").");
