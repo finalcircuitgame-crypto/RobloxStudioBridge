@@ -297,10 +297,19 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     const matches = placeIdMatches.length > 0 ? placeIdMatches : nameMatches;
     const unique = [...new Map(matches.map((item) => [String(item.studio_id ?? item.studioId ?? item.id), item])).values()];
     if (unique.length !== 1) {
+      const nativeSummary = nativeEntries.map((item) => ({
+        keys: Object.keys(item),
+        id: item.studio_id ?? item.studioId ?? item.id ?? null,
+        name: item.name ?? item.place_name ?? item.placeName ?? item.display_name ?? item.displayName ?? null,
+        placeId: item.place_id ?? item.placeId ?? item.PlaceId ?? null
+      }));
+      const rawSummary = JSON.stringify(nativeData).slice(0, 3500);
       throw new Error(unique.length === 0
-        ? "Native Studio MCP did not report selected Place ID " + session.placeId +
-          " or a unique exact-name match for \"" + (session.placeName ?? "") + "\". Refusing to publish a different place."
-        : "More than one native Studio window matches the selected place. Refusing to guess which one to publish.");
+        ? "Native Studio MCP could not uniquely match selected Place ID " + session.placeId +
+          " / name \"" + (session.placeName ?? "") + "\". Refusing to publish a different place. " +
+          "Native entries: " + JSON.stringify(nativeSummary) + ". Native response: " + rawSummary
+        : "More than one native Studio window matches the selected place. Refusing to guess which one to publish. " +
+          "Native entries: " + JSON.stringify(nativeSummary));
     }
     const nativeStudioId = String(unique[0].studio_id ?? unique[0].studioId ?? unique[0].id);
 
