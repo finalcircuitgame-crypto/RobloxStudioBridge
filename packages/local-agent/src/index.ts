@@ -376,7 +376,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
           const itemProperties = fileSchema.items.properties ?? {};
           const fileEntry: Record<string, unknown> = {};
           for (const key of Object.keys(itemProperties)) {
-            if (/field(name)?/i.test(key)) fileEntry[key] = "fileContent";
+            if (/^(name|field(name)?)$/i.test(key)) fileEntry[key] = "fileContent";
             else if (/path|file/i.test(key)) fileEntry[key] = filePath;
             else if (/mime|content.?type/i.test(key)) fileEntry[key] = mimeType ?? "application/octet-stream";
           }
