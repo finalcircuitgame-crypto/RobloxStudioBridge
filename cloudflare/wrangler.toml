@@ -1,0 +1,8 @@
+name = "roblox-studio-bridge-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+# Set RSB_PUBLIC_ORIGIN as a Worker secret/variable after deployment.
