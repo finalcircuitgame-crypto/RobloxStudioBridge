@@ -1104,8 +1104,13 @@ async function runRemoteWorker(): Promise<void> {
         continue;
       }
       if (!response.ok) {
+        // Preserve the relay's safe error message so HTTP failures such as 402
+        // can be diagnosed without exposing request headers or device tokens.
+        const payload = await response.clone().json().catch(() => null) as { error?: unknown; message?: unknown } | null;
+        const reason = typeof payload?.error === "string" ? payload.error
+          : typeof payload?.message === "string" ? payload.message : "";
         remoteState = "reconnecting";
-        remoteLastError = `Relay poll failed: HTTP ${response.status}`;
+        remoteLastError = `Relay poll failed: HTTP ${response.status}${reason ? ` — ${reason.slice(0, 300)}` : ""}`;
         console.error(remoteLastError);
         await wait(1_000);
         continue;
