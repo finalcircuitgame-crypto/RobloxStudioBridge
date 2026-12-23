@@ -239,11 +239,17 @@ export async function handleMcp(request:Request,env:Env):Promise<Response>{
   const origin=(env.RSB_PUBLIC_ORIGIN??new URL(request.url).origin).replace(/\/$/,"");
   return new Response(JSON.stringify({error:token?"Unauthorized":"OAuth access token required"}),{status:401,headers:{"content-type":"application/json","cache-control":"no-store","www-authenticate":'Bearer resource_metadata="'+origin+'/api/mcp/oauth-protected-resource"'}});
  }
- const allowed=(env.RSB_MCP_ALLOWED_HOSTS??"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
- const host=(request.headers.get("host")??"").toLowerCase();
- if(!allowed.length||!allowed.includes(host)){
-  await logDiagnostic(env,"ERROR","config","mcp.allowed_hosts_rejected","MCP request host is not in RSB_MCP_ALLOWED_HOSTS.",{host},userId);
-  return new Response(JSON.stringify({error:"MCP host is not configured in RSB_MCP_ALLOWED_HOSTS."}),{status:421,headers:{"content-type":"application/json","cache-control":"no-store"}});
+ const configuredHosts=(env.RSB_MCP_ALLOWED_HOSTS??"")
+  .split(",").map(x=>x.trim()).filter(Boolean)
+  .map(value=>{try{return new URL(value.includes("://")?value:"https://"+value).host.toLowerCase();}catch{return value.toLowerCase().replace(/\\/$/,"");}});
+ // A missing optional allowlist must not disable the MCP endpoint entirely.
+ // Default to the Worker's configured public origin (or the request URL on workers.dev).
+ const canonicalHost=new URL(env.RSB_PUBLIC_ORIGIN??request.url).host.toLowerCase();
+ const allowed=configuredHosts.length?configuredHosts:[canonicalHost];
+ const host=(request.headers.get("host")??new URL(request.url).host).toLowerCase();
+ if(!allowed.includes(host)){
+  await logDiagnostic(env,"ERROR","config","mcp.allowed_hosts_rejected","MCP request host is not in the configured MCP host allowlist.",{host,allowedHosts:allowed},userId);
+  return new Response(JSON.stringify({error:"MCP host is not allowed. Check RSB_MCP_ALLOWED_HOSTS or RSB_PUBLIC_ORIGIN."}),{status:421,headers:{"content-type":"application/json","cache-control":"no-store"}});
  }
  const body:any=await request.clone().json().catch(()=>({}));
  const clientInfo=body.params?.clientInfo??body.params?.client_info??null;
