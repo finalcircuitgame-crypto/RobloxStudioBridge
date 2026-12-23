@@ -265,21 +265,42 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
 
     const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
     const nativeData = decodeResult(studioListResult);
-    const matches: any[] = [];
+    const nativeEntries: any[] = [];
     const visit = (value: any) => {
       if (!value || typeof value !== "object") return;
       if (Array.isArray(value)) { for (const nested of value) visit(nested); return; }
-      const nativePlaceId = Number(value.place_id ?? value.placeId ?? value.PlaceId);
       const nativeId = value.studio_id ?? value.studioId ?? value.id;
-      if (nativePlaceId === session.placeId && typeof nativeId === "string") matches.push(value);
+      if (typeof nativeId === "string" && nativeId.trim()) nativeEntries.push(value);
       for (const nested of Object.values(value)) visit(nested);
     };
     visit(nativeData);
+
+    // Native Studio MCP versions differ: some expose placeId, while others
+    // identify an open Studio by its displayed place name only.
+    const getNativePlaceId = (item: any): number | null => {
+      const raw = item.place_id ?? item.placeId ?? item.PlaceId;
+      if (raw === undefined || raw === null || raw === "") return null;
+      const parsed = Number(raw);
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+    };
+    const getNativeName = (item: any): string => String(
+      item.name ?? item.place_name ?? item.placeName ?? item.display_name ?? item.displayName ?? ""
+    ).trim().toLocaleLowerCase();
+    const selectedPlaceId = Number(session.placeId);
+    const placeIdMatches = nativeEntries.filter((item) => getNativePlaceId(item) === selectedPlaceId);
+    // Only use name matching when MCP omitted the Place ID entirely. An
+    // explicit, different Place ID must never be overridden by a name match.
+    const nameMatches = placeIdMatches.length === 0
+      ? nativeEntries.filter((item) => getNativePlaceId(item) === null &&
+          getNativeName(item) === String(session.placeName ?? "").trim().toLocaleLowerCase())
+      : [];
+    const matches = placeIdMatches.length > 0 ? placeIdMatches : nameMatches;
     const unique = [...new Map(matches.map((item) => [String(item.studio_id ?? item.studioId ?? item.id), item])).values()];
     if (unique.length !== 1) {
       throw new Error(unique.length === 0
-        ? "Native Studio MCP did not report selected Place ID " + session.placeId + ". Refusing to publish a different place."
-        : "More than one native Studio window is open for Place ID " + session.placeId + ". Refusing to guess which one to publish.");
+        ? "Native Studio MCP did not report selected Place ID " + session.placeId +
+          " or a unique exact-name match for \"" + (session.placeName ?? "") + "\". Refusing to publish a different place."
+        : "More than one native Studio window matches the selected place. Refusing to guess which one to publish.");
     }
     const nativeStudioId = String(unique[0].studio_id ?? unique[0].studioId ?? unique[0].id);
 
