@@ -1,4 +1,4 @@
-name = "roblox-studio-bridge-relay"
+name = "robloxstudiobridge"
 main = "src/index.ts"
 compatibility_date = "2026-12-23"
 compatibility_flags = ["nodejs_compat"]
