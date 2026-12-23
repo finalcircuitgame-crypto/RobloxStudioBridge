@@ -1,0 +1,39 @@
+name: Generate Cloudflare relay lockfile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/generate-cloudflare-lockfile.yml"
+      - "cloudflare/package.json"
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Generate package lock
+        working-directory: cloudflare
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Commit lockfile
+        run: |
+          if git status --short -- cloudflare/package-lock.json | grep -q .; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add cloudflare/package-lock.json
+            git commit -m "Add Cloudflare relay package lockfile"
+            git push origin HEAD:main
+          else
+            echo "Lockfile is already up to date."
+          fi
