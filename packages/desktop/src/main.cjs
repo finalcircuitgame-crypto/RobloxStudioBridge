@@ -491,7 +491,7 @@ ipcMain.handle("bridge:get-status", async () => {
   return {
     signedIn: Boolean(session),
     email: session?.user?.email ?? null,
-    deviceId: device.deviceId,
+    deviceId: legacy?.RSB_DEVICE_ID || legacy?.RSB_DEFAULT_DEVICE_ID || device.deviceId,
     agentHealthy: healthy,
     setupMode: secrets ? "managed" : legacy ? "legacy-imported" : "not-configured",
     relayState: healthy ? health?.relayState ?? "unknown" : "offline",
