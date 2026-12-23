@@ -162,17 +162,20 @@ async function agentIsHealthy(pluginToken) {
   return Boolean(await getAgentHealth(pluginToken));
 }
 async function waitForAgent(pluginToken, requireRelay = true) {
-  let localAgentStarted = false;
+  let lastHealth = null;
   for (let attempt = 0; attempt < 40; attempt++) {
     const health = await getAgentHealth(pluginToken);
     if (health) {
-      localAgentStarted = true;
+      lastHealth = health;
       if (!requireRelay || health.relayState === "connected") return true;
     }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  if (!localAgentStarted) throw new Error("The local agent did not start. Check that another Bridge instance is not using port 32145.");
-  throw new Error("The local agent started, but it could not pair with the cloud relay. Check your internet connection and try Connect Studio again.");
+  if (!lastHealth) throw new Error("The local agent did not start. Check that another Bridge instance is not using port 32145.");
+  if (lastHealth.relayError) {
+    throw new Error("The local agent started, but the cloud relay rejected or could not complete the connection: " + String(lastHealth.relayError).slice(0, 400));
+  }
+  throw new Error("The local agent started, but it could not connect to the cloud relay. Check the connection status for details.");
 }
 
 function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, agentToken, relayUrl = config.relayUrl }) {
