@@ -155,13 +155,13 @@ async function captureStudioScreenshot(studioId: string): Promise<unknown> {
 
 
 async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown> {
-  if (process.platform !== "win32") throw new Error("Native Roblox Studio publishing is currently supported by the Windows Bridge agent only.");
+  if (process.platform !== "win32") throw new Error("Remote publishing is currently supported by the Windows Bridge agent only.");
   const session = studios.get(studioId);
   if (!session || Date.now() - session.lastSeenAt > SESSION_TTL_MS) throw new Error("The selected Roblox Studio session is offline.");
   if (!session.placeId) throw new Error("The selected Studio session has no Roblox Place ID; refusing to publish an unidentified place.");
   if (!process.env.LOCALAPPDATA) throw new Error("LOCALAPPDATA is unavailable; cannot locate Roblox Studio's native MCP server.");
-
   if (publishingStudioIds.has(studioId)) throw new Error("A publish request is already running for this Studio session.");
+
   publishingStudioIds.add(studioId);
   let child: ReturnType<typeof spawn>;
   try {
@@ -172,6 +172,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     publishingStudioIds.delete(studioId);
     throw error;
   }
+
   let stderr = "";
   let buffer = "";
   let nextId = 0;
@@ -219,29 +220,51 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     });
   };
 
+  const resultText = (result: any): string => (result?.content ?? [])
+    .filter((item: any) => typeof item.text === "string")
+    .map((item: any) => item.text).join("\n");
+  const decodeResult = (result: any): any => {
+    if (result?.isError) throw new Error(resultText(result) || "Roblox Studio rejected the Open Cloud request.");
+    if (result?.structuredContent !== undefined) return result.structuredContent;
+    const text = resultText(result);
+    if (text) {
+      try { return JSON.parse(text); } catch { return text; }
+    }
+    return result;
+  };
+  const findString = (value: any, keys: RegExp): string | null => {
+    if (!value || typeof value !== "object") return null;
+    if (Array.isArray(value)) {
+      for (const item of value) { const found = findString(item, keys); if (found) return found; }
+      return null;
+    }
+    for (const [key, nested] of Object.entries(value)) {
+      if (keys.test(key) && typeof nested === "string") return nested;
+      const found = findString(nested, keys);
+      if (found) return found;
+    }
+    return null;
+  };
+
   try {
     await rpc("initialize", {
       protocolVersion: "2025-03-26",
       capabilities: {},
-      clientInfo: { name: "RobloxStudioBridge", version: "0.2.0" }
+      clientInfo: { name: "RobloxStudioBridge", version: "0.2.1" }
     }, 8_000);
     child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
     const listed = await rpc("tools/list", {}, 8_000);
     const nativeTools = Array.isArray(listed?.tools) ? listed.tools : [];
     const listTool = nativeTools.find((tool: any) => tool?.name === "list_roblox_studios");
-    const publishTool = nativeTools.find((tool: any) => tool?.name === "publish_place")
-      ?? nativeTools.find((tool: any) => typeof tool?.name === "string" && /publish/i.test(tool.name) && /place/i.test(tool.name));
-    if (!listTool) throw new Error("Roblox Studio's native MCP server does not expose list_roblox_studios. Update Roblox Studio and enable its MCP server.");
-    if (!publishTool) throw new Error("Roblox Studio's native MCP server is connected, but this Studio build does not expose a place-publishing tool. Update Roblox Studio to a build with agent publishing support.");
+    const saveTool = nativeTools.find((tool: any) => tool?.name === "save_place");
+    const openCloudTool = nativeTools.find((tool: any) => tool?.name === "open_cloud_invoke");
+    if (!listTool) throw new Error("Roblox Studio's native MCP server does not expose list_roblox_studios. Check that Studio MCP is enabled.");
+    if (!saveTool) throw new Error("Roblox Studio's native MCP server does not expose save_place. Update or repair the native MCP connection.");
+    if (!openCloudTool) throw new Error("Roblox Studio is connected, but its native MCP server does not expose open_cloud_invoke. Enable Studio MCP and restart the Bridge agent.");
 
     const studioListResult = await rpc("tools/call", { name: listTool.name, arguments: {} }, 8_000);
-    if (studioListResult?.isError) {
-      const details = (studioListResult.content ?? []).map((item: any) => item.text ?? "").join("\n");
-      throw new Error("Could not identify the native Studio session: " + (details || "list_roblox_studios failed."));
-    }
-    const nativeText = (studioListResult?.content ?? []).filter((item: any) => typeof item.text === "string").map((item: any) => item.text).join("\n");
-    let nativeData: any = studioListResult?.structuredContent ?? null;
-    if (!nativeData && nativeText) { try { nativeData = JSON.parse(nativeText); } catch { /* native tool may return prose */ } }
+    const nativeData = decodeResult(studioListResult);
     const matches: any[] = [];
     const visit = (value: any) => {
       if (!value || typeof value !== "object") return;
@@ -259,27 +282,110 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
         : "More than one native Studio window is open for Place ID " + session.placeId + ". Refusing to guess which one to publish.");
     }
     const nativeStudioId = String(unique[0].studio_id ?? unique[0].studioId ?? unique[0].id);
-    const schema = publishTool.inputSchema ?? {};
-    const properties = schema.properties ?? {};
-    const required = Array.isArray(schema.required) ? schema.required as string[] : [];
-    const args: Record<string, unknown> = {};
-    for (const key of Object.keys(properties)) {
-      if (key === "studio_id" || key === "studioId") args[key] = nativeStudioId;
-      else if (key === "place_id" || key === "placeId") args[key] = session.placeId;
-      else if (key === "confirm" || key === "confirmed" || key === "confirmation") args[key] = true;
-      else if (key === "published") args[key] = true;
+
+    const saveSchema = saveTool.inputSchema ?? {};
+    const saveArgs: Record<string, unknown> = {};
+    for (const key of Object.keys(saveSchema.properties ?? {})) {
+      if (/studio.?id/i.test(key)) saveArgs[key] = nativeStudioId;
+      else if (/note/i.test(key)) saveArgs[key] = "Saved by RobloxStudioBridge before publishing.";
     }
-    const missing = required.filter((key) => !(key in args));
-    if (missing.length) throw new Error("Native publishing tool " + publishTool.name + " requires unsupported fields (" + missing.join(", ") + "). No publish request was sent.");
-    const result = await rpc("tools/call", { name: publishTool.name, arguments: args }, 25_000);
-    if (result?.isError) {
-      const details = (result.content ?? []).map((item: any) => item.text ?? "").join("\n");
-      throw new Error(details || "Roblox Studio rejected the publish request.");
-    }
+    const saved = decodeResult(await rpc("tools/call", { name: saveTool.name, arguments: saveArgs }, 60_000));
+
+    const cloudSchema = openCloudTool.inputSchema ?? {};
+    const cloudProperties = cloudSchema.properties ?? {};
+    const callOpenCloud = async (method: string, endpoint: string, scopes: string[], filePath?: string, mimeType?: string): Promise<any> => {
+      const args: Record<string, unknown> = {};
+      if ("method" in cloudProperties) args.method = method;
+      if ("endpoint" in cloudProperties) args.endpoint = endpoint;
+      if ("scopes" in cloudProperties) args.scopes = scopes;
+      if (filePath) {
+        const fileSchema = cloudProperties.files;
+        if (!fileSchema) throw new Error("Roblox open_cloud_invoke does not support file uploads in this Studio build.");
+        if (fileSchema.type === "array" && fileSchema.items?.type === "string") {
+          args.files = [filePath];
+        } else if (fileSchema.type === "array" && fileSchema.items?.type === "object") {
+          const itemProperties = fileSchema.items.properties ?? {};
+          const fileEntry: Record<string, unknown> = {};
+          for (const key of Object.keys(itemProperties)) {
+            if (/field(name)?/i.test(key)) fileEntry[key] = "fileContent";
+            else if (/path|file/i.test(key)) fileEntry[key] = filePath;
+            else if (/mime|content.?type/i.test(key)) fileEntry[key] = mimeType ?? "application/octet-stream";
+          }
+          args.files = [fileEntry];
+        } else {
+          throw new Error("Unsupported open_cloud_invoke files schema; no publish request was sent.");
+        }
+      }
+      const missing = (Array.isArray(cloudSchema.required) ? cloudSchema.required : [])
+        .filter((key: string) => !(key in args));
+      if (missing.length) throw new Error("open_cloud_invoke requires unsupported fields: " + missing.join(", ") + ".");
+      return decodeResult(await rpc("tools/call", { name: openCloudTool.name, arguments: args }, 45_000));
+    };
+
+    const placeDetailsResponse = await fetch("https://games.roblox.com/v1/games/multiget-place-details?placeIds=" + session.placeId, {
+      signal: AbortSignal.timeout(15_000)
+    });
+    if (!placeDetailsResponse.ok) throw new Error("Could not resolve the experience for Place ID " + session.placeId + " (HTTP " + placeDetailsResponse.status + ").");
+    const placeDetails = await placeDetailsResponse.json() as any;
+    const universeId = Number(Array.isArray(placeDetails) ? (placeDetails[0]?.universeId ?? placeDetails[0]?.UniverseId) : (placeDetails?.universeId ?? placeDetails?.UniverseId));
+    if (!Number.isSafeInteger(universeId) || universeId <= 0) throw new Error("Roblox did not return a valid Universe ID for Place ID " + session.placeId + ".");
+
+    const versions = await callOpenCloud("GET", "/assets/v1/assets/" + session.placeId + "/versions", ["asset:read"]);
+    const versionNumbers: number[] = [];
+    const collectVersions = (value: any) => {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) { for (const item of value) collectVersions(item); return; }
+      for (const [key, nested] of Object.entries(value)) {
+        if (/^(versionNumber|version)$/i.test(key) && (typeof nested === "number" || (typeof nested === "string" && /^\d+$/.test(nested)))) {
+          versionNumbers.push(Number(nested));
+        } else collectVersions(nested);
+      }
+    };
+    collectVersions(versions);
+    const sourceVersion = Math.max(...versionNumbers);
+    if (!Number.isSafeInteger(sourceVersion) || sourceVersion <= 0) throw new Error("Roblox returned no saved place versions; save the place in Studio first.");
+
+    const delivery = await callOpenCloud("GET", "/asset-delivery-api/v1/assetId/" + session.placeId + "/version/" + sourceVersion, ["asset:read"]);
+    const downloadUrl = findString(delivery, /^(location|url|downloadUrl)$/i);
+    if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) throw new Error("Roblox did not return a downloadable URL for saved version " + sourceVersion + ".");
+
+    const download = await fetch(downloadUrl, { signal: AbortSignal.timeout(60_000) });
+    if (!download.ok) throw new Error("Could not download saved place version " + sourceVersion + " (HTTP " + download.status + ").");
+    const bytes = Buffer.from(await download.arrayBuffer());
+    const binaryHeader = Buffer.from("<roblox!");
+    const xmlHeader = Buffer.from("<roblox");
+    const isBinary = bytes.subarray(0, binaryHeader.length).equals(binaryHeader);
+    const isXml = bytes.subarray(0, xmlHeader.length).equals(xmlHeader);
+    if (!isBinary && !isXml) throw new Error("Downloaded Roblox place version has an unexpected file signature; refusing to upload it.");
+    const extension = isBinary ? ".rbxl" : ".rbxlx";
+    const mimeType = isBinary ? "application/octet-stream" : "application/xml";
+    const uploadDirectory = process.env.RSB_ROBLOX_UPLOAD_DIR
+      ? process.env.RSB_ROBLOX_UPLOAD_DIR
+      : join(homedir(), "Documents", "RobloxStudioBridgeUploads");
+    await mkdir(uploadDirectory, { recursive: true });
+    const uploadPath = join(uploadDirectory, "place-" + session.placeId + "-v" + sourceVersion + extension);
+    await writeFile(uploadPath, bytes);
+
+    const published = await callOpenCloud(
+      "POST",
+      "/universes/v1/" + universeId + "/places/" + session.placeId + "/versions?versionType=Published",
+      ["universe-places:write"],
+      uploadPath,
+      mimeType
+    );
+    const versionNumber = findString(published, /^(versionNumber)$/i) ?? (typeof published?.versionNumber === "number" ? String(published.versionNumber) : null);
     return {
-      published: true, placeId: session.placeId, placeName: session.placeName ?? null,
-      nativeTool: publishTool.name, bridgeStudioId: studioId, nativeStudioId,
-      result: result?.structuredContent ?? result?.content ?? result
+      published: true,
+      placeId: session.placeId,
+      universeId,
+      placeName: session.placeName ?? null,
+      sourceVersion,
+      publishedVersion: versionNumber ? Number(versionNumber) : null,
+      nativeTools: { save: saveTool.name, openCloud: openCloudTool.name },
+      bridgeStudioId: studioId,
+      nativeStudioId,
+      saved,
+      uploadPath
     };
   } finally {
     for (const item of pendingNative.values()) clearTimeout(item.timer);
@@ -288,7 +394,6 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     publishingStudioIds.delete(studioId);
   }
 }
-
 async function startVideoRecording(): Promise<unknown> {
   if (recordingProcess && recordingProcess.exitCode === null) throw new Error("A Studio recording is already running.");
   const ffmpeg = process.env.ROBLOX_STUDIO_FFMPEG || "ffmpeg";
