@@ -61,7 +61,25 @@ async function waitForStudioRequest(env:Env,requestId:string,context:RequestCont
  return {status:"completed",requestId,result:data.result};
 }
 async function callStudio(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
- try{return await queueStudioRequest(env,tool,args,context);}catch(error){
+ try{
+  const queued=await queueStudioRequest(env,tool,args,context) as {status?:string;requestId?:string;expiresAt?:string};
+  if(queued.status!=="queued"||typeof queued.requestId!=="string")return queued;
+
+  // MCP clients expect a tool call to return its result, not a queue receipt.
+  // Keep the short wait inside the same invocation so clients do not need to
+  // discover and invoke a second polling tool. The agent normally completes
+  // within a couple of seconds; cap this wait to keep the Worker invocation
+  // bounded and leave the request available for explicit follow-up if slower.
+  const requestId=queued.requestId;
+  const deadline=Date.now()+12_000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,500));
+   const result=await waitForStudioRequest(env,requestId,context) as {status?:string};
+   if(result.status!=="pending")return result;
+  }
+  return {status:"pending",requestId,tool,expiresAt:queued.expiresAt,retryAfterMs:1000,
+   message:"Studio has not returned the result yet. The request remains active; poll wait_for_studio_request with this requestId."};
+ }catch(error){
   await logDiagnostic(env,"ERROR","mcp","mcp.studio_request_failed",error instanceof Error?error.message:"Unknown Studio request failure.",{tool,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,args:summarizeArgs(args),outcome:"failure"},context.userId);throw error;
  }
 }
