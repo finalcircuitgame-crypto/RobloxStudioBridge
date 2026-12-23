@@ -165,7 +165,7 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
   publishingStudioIds.add(studioId);
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn("cmd.exe", ["/d", "/s", "/c", 'call "%LOCALAPPDATA%\\Roblox\\mcp.bat"'], {
+    child = spawn("cmd.exe", ["/d", "/c", "call", join(process.env.LOCALAPPDATA, "Roblox", "mcp.bat")], {
       windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
     });
   } catch (error) {
