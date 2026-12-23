@@ -241,14 +241,13 @@ async function restartLegacyAgent(legacy, { installPlugin: shouldInstallPlugin =
   if (!session) throw new Error("Sign in before repairing your existing Bridge setup.");
   const deviceId = legacy.RSB_DEVICE_ID || legacy.RSB_DEFAULT_DEVICE_ID;
   if (!deviceId) throw new Error("The imported setup has no device ID. Re-import the original .env file so the existing device can be preserved.");
-  const agentToken = await readLegacyAgentToken(legacy);
-  if (!agentToken) {
-    throw new Error("The existing device token could not be found. Keep the original agent-token file in %USERPROFILE%\\.roblox-studio-bridge and try again; the app will not silently replace your device identity.");
+  // Tokens issued by the retired relay are not valid on Cloudflare. Pair
+  // this same device again through the signed-in account to rotate credentials.
+  const pairing = await issuePairingCode(session.access_token, deviceId);
+  const pairingCode = pairing.pairingCode;
+  if (typeof pairingCode !== "string" || pairingCode.length < 32) {
+    throw new Error("The relay did not return a valid one-time pairing code.");
   }
-
-  // Older .env files may still point at the retired Vercel relay. Always move
-  // the imported device to the current Cloudflare relay while preserving its
-  // device ID and already-issued device token.
   const bootstrapSecret = shouldInstallPlugin
     ? randomBytes(32).toString("base64url")
     : (legacy.bootstrapSecret || "");
@@ -257,7 +256,7 @@ async function restartLegacyAgent(legacy, { installPlugin: shouldInstallPlugin =
     ...legacy,
     RSB_RELAY_URL: config.relayUrl,
     RSB_DEVICE_ID: deviceId,
-    RSB_AGENT_TOKEN: agentToken,
+    RSB_AGENT_TOKEN: "",
     ...(bootstrapSecret ? { bootstrapSecret } : {})
   };
   await writeLegacyConfig(updatedLegacy);
@@ -265,7 +264,7 @@ async function restartLegacyAgent(legacy, { installPlugin: shouldInstallPlugin =
     pluginToken: legacy.RSB_TOKEN,
     bootstrapSecret,
     deviceId,
-    agentToken,
+    pairingCode,
     relayUrl: config.relayUrl
   });
   if (shouldInstallPlugin) await installPlugin(bootstrapSecret);
