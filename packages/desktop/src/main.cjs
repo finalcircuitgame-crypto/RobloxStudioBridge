@@ -214,6 +214,62 @@ function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, 
   agentProcess = child;
 }
 
+async function readLegacyAgentToken(legacy) {
+  if (typeof legacy.RSB_AGENT_TOKEN === "string" && legacy.RSB_AGENT_TOKEN.length >= 32) {
+    return legacy.RSB_AGENT_TOKEN;
+  }
+  const directory = path.join(os.homedir(), ".roblox-studio-bridge");
+  const deviceId = legacy.RSB_DEVICE_ID || legacy.RSB_DEFAULT_DEVICE_ID;
+  const candidates = [
+    ...(deviceId ? [path.join(directory, `agent-token-${deviceId}`)] : []),
+    path.join(directory, "agent-token")
+  ];
+  for (const candidate of candidates) {
+    try {
+      const token = (await fs.readFile(candidate, "utf8")).trim();
+      if (token.length >= 32) return token;
+    } catch {}
+  }
+  return "";
+}
+
+async function restartLegacyAgent(legacy, { installPlugin: shouldInstallPlugin = false } = {}) {
+  const session = await getSession();
+  if (!session) throw new Error("Sign in before repairing your existing Bridge setup.");
+  const deviceId = legacy.RSB_DEVICE_ID || legacy.RSB_DEFAULT_DEVICE_ID;
+  if (!deviceId) throw new Error("The imported setup has no device ID. Re-import the original .env file so the existing device can be preserved.");
+  const agentToken = await readLegacyAgentToken(legacy);
+  if (!agentToken) {
+    throw new Error("The existing device token could not be found. Keep the original agent-token file in %USERPROFILE%\\.roblox-studio-bridge and try again; the app will not silently replace your device identity.");
+  }
+
+  // Older .env files may still point at the retired Vercel relay. Always move
+  // the imported device to the current Cloudflare relay while preserving its
+  // device ID and already-issued device token.
+  const bootstrapSecret = shouldInstallPlugin
+    ? randomBytes(32).toString("base64url")
+    : (legacy.bootstrapSecret || "");
+  await stopExistingAgent(legacy.RSB_TOKEN);
+  const updatedLegacy = {
+    ...legacy,
+    RSB_RELAY_URL: config.relayUrl,
+    RSB_DEVICE_ID: deviceId,
+    RSB_AGENT_TOKEN: agentToken,
+    ...(bootstrapSecret ? { bootstrapSecret } : {})
+  };
+  await writeLegacyConfig(updatedLegacy);
+  startAgent({
+    pluginToken: legacy.RSB_TOKEN,
+    bootstrapSecret,
+    deviceId,
+    agentToken,
+    relayUrl: config.relayUrl
+  });
+  if (shouldInstallPlugin) await installPlugin(bootstrapSecret);
+  await waitForAgent(legacy.RSB_TOKEN, true);
+  return { legacy: updatedLegacy, deviceId, pluginPath: pluginPath() };
+}
+
 async function checkVersionDate() {
   const version = app.getVersion();
   try {
@@ -401,7 +457,7 @@ ipcMain.handle("bridge:import-legacy", async () => {
   }
   const legacy = {
     RSB_TOKEN: values.RSB_TOKEN,
-    RSB_RELAY_URL: values.RSB_RELAY_URL || "",
+    RSB_RELAY_URL: config.relayUrl,
     RSB_DEVICE_ID: legacyDeviceId,
     RSB_AGENT_TOKEN: agentToken,
     RSB_DEFAULT_DEVICE_ID: values.RSB_DEFAULT_DEVICE_ID || "",
@@ -449,19 +505,13 @@ ipcMain.handle("bridge:start-agent-only", async () => {
   // Existing imported setups can start their bundled agent without touching
   // the Studio plugin or replacing any of its credentials.
   if (legacy && !managedSecrets) {
-    const existing = await getAgentHealth(legacy.RSB_TOKEN);
-    if (existing) {
-      return { started: false, relayState: existing.relayState || "unknown", message: "The local agent is already running. No Studio plugin files were changed." };
-    }
-    const deviceId = legacy.RSB_DEVICE_ID || ("legacy-" + randomUUID());
-    startAgent({
-      pluginToken: legacy.RSB_TOKEN,
-      deviceId,
-      agentToken: legacy.RSB_AGENT_TOKEN || undefined,
-      relayUrl: legacy.RSB_RELAY_URL || null
-    });
-    await waitForAgent(legacy.RSB_TOKEN, Boolean(legacy.RSB_RELAY_URL));
-    return { started: true, relayState: legacy.RSB_RELAY_URL ? "connected" : "disabled", message: "Local agent started using your existing setup. The Studio plugin was not installed or changed." };
+    const repaired = await restartLegacyAgent(legacy);
+    return {
+      started: true,
+      relayState: "connected",
+      deviceId: repaired.deviceId,
+      message: "Existing device reconnected to the current relay. Its device ID, agent token, and Studio plugin were preserved."
+    };
   }
 
   const session = await getSession();
@@ -509,9 +559,13 @@ ipcMain.handle("bridge:connect-studio", async () => {
   const legacy = await readLegacyConfig();
   const managedSecrets = await readSecrets();
   if (legacy && !managedSecrets) {
-    const health = await getAgentHealth(legacy.RSB_TOKEN);
-    if (health) return { pluginPath: pluginPath(), deviceId: legacy.RSB_DEVICE_ID || "existing device", agentStarted: false, instruction: "Your older installation is already attached. No plugin changes were made." };
-    throw new Error("You imported an older setup. Use “Use my existing setup” to reconnect it; this button is only for creating a fresh managed installation.");
+    const repaired = await restartLegacyAgent(legacy, { installPlugin: true });
+    return {
+      pluginPath: repaired.pluginPath,
+      deviceId: repaired.deviceId,
+      agentStarted: true,
+      instruction: "Your existing device was moved to the current relay and the Studio plugin was installed using your existing local plugin token. Restart Roblox Studio to load it."
+    };
   }
   const session = await getSession();
   if (!session) throw new Error("Sign in before connecting Roblox Studio.");
