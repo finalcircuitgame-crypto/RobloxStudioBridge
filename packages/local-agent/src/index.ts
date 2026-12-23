@@ -373,7 +373,23 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
       uploadPath,
       mimeType
     );
-    const versionNumber = findString(published, /^(versionNumber)$/i) ?? (typeof published?.versionNumber === "number" ? String(published.versionNumber) : null);
+    const findNumber = (value: any): number | null => {
+      if (!value || typeof value !== "object") return null;
+      if (Array.isArray(value)) {
+        for (const item of value) { const found = findNumber(item); if (found !== null) return found; }
+        return null;
+      }
+      for (const [key, nested] of Object.entries(value)) {
+        if (/^versionNumber$/i.test(key) && (typeof nested === "number" || (typeof nested === "string" && /^\\d+$/.test(nested)))) return Number(nested);
+        const found = findNumber(nested);
+        if (found !== null) return found;
+      }
+      return null;
+    };
+    const versionNumber = findNumber(published);
+    if (versionNumber === null || !Number.isSafeInteger(versionNumber) || versionNumber <= 0) {
+      throw new Error("Roblox accepted the publish request but did not return a verifiable version number. Check the place version history before retrying.");
+    }
     return {
       published: true,
       placeId: session.placeId,
