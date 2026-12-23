@@ -1,6 +1,6 @@
 {
   "name": "@rsb/desktop",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "One-click Windows onboarding for RobloxStudioBridge",
   "main": "src/main.cjs",
