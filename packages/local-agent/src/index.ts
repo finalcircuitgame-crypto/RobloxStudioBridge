@@ -1092,15 +1092,30 @@ async function runRemoteWorker(): Promise<void> {
   remoteState = "connected";
   remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
+
+  // The relay is an idle queue most of the day. A 300 ms empty-queue poll
+  // generated up to 288,000 Cloudflare Worker requests per device per day.
+  // Back off exponentially while idle, then return to a short interval as
+  // soon as work arrives. Jitter prevents multiple agents from synchronizing.
+  const MIN_IDLE_POLL_MS = 1_000;
+  const MAX_IDLE_POLL_MS = 10_000;
+  const MIN_ERROR_RETRY_MS = 1_000;
+  const MAX_ERROR_RETRY_MS = 30_000;
+  let idlePollDelayMs = MIN_IDLE_POLL_MS;
+  let errorRetryDelayMs = MIN_ERROR_RETRY_MS;
+  const waitWithJitter = (ms: number) =>
+    wait(Math.max(250, Math.round(ms * (0.85 + Math.random() * 0.3))));
+
   while (true) {
     try {
       if (activeRemoteJobs.size >= MAX_CONCURRENT_REMOTE_JOBS) {
-        await wait(100);
+        await wait(250);
         continue;
       }
       const response = await remoteAgentRequest("/api/v1/agent/next");
       if (response.status === 204) {
-        await wait(300);
+        await waitWithJitter(idlePollDelayMs);
+        idlePollDelayMs = Math.min(MAX_IDLE_POLL_MS, idlePollDelayMs * 2);
         continue;
       }
       if (!response.ok) {
@@ -1112,11 +1127,13 @@ async function runRemoteWorker(): Promise<void> {
         remoteState = "reconnecting";
         remoteLastError = `Relay poll failed: HTTP ${response.status}${reason ? ` — ${reason.slice(0, 300)}` : ""}`;
         console.error(remoteLastError);
-        await wait(1_000);
+        await waitWithJitter(errorRetryDelayMs);
+        errorRetryDelayMs = Math.min(MAX_ERROR_RETRY_MS, errorRetryDelayMs * 2);
         continue;
       }
       remoteState = "connected";
       remoteLastError = null;
+      errorRetryDelayMs = MIN_ERROR_RETRY_MS;
 
       const job = await response.json() as BridgeRequest;
       if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
@@ -1125,15 +1142,23 @@ async function runRemoteWorker(): Promise<void> {
         await wait(500);
         continue;
       }
-      if (job.expiresAt <= Date.now()) continue;
-      if (activeRemoteJobs.has(job.id)) continue;
+      if (job.expiresAt <= Date.now()) {
+        idlePollDelayMs = MIN_IDLE_POLL_MS;
+        continue;
+      }
+      if (activeRemoteJobs.has(job.id)) {
+        idlePollDelayMs = MIN_IDLE_POLL_MS;
+        continue;
+      }
 
+      idlePollDelayMs = MIN_IDLE_POLL_MS;
       activeRemoteJobs.add(job.id);
       void processRemoteJob(job);
       // Keep polling while the Studio plugin works through its local queue.
     } catch (error) {
       console.error("Remote relay worker error:", error instanceof Error ? error.message : error);
-      await wait(1_000);
+      await waitWithJitter(errorRetryDelayMs);
+      errorRetryDelayMs = Math.min(MAX_ERROR_RETRY_MS, errorRetryDelayMs * 2);
     }
   }
 }
