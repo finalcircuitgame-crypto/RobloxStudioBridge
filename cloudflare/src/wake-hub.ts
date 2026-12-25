@@ -1,6 +1,10 @@
+interface WakeSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
 interface WakeSocketState {
-  acceptWebSocket(socket: WebSocket): void;
-  getWebSockets(): WebSocket[];
+  acceptWebSocket(socket: WakeSocket): void;
+  getWebSockets(): WakeSocket[];
 }
 
 /**
@@ -18,17 +22,19 @@ export class BridgeWakeHub {
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
-      const pair = new WebSocketPair();
+      const Pair = (globalThis as unknown as { WebSocketPair: new () => [WakeSocket, WakeSocket] }).WebSocketPair;
+      const pair = new Pair();
       const client = pair[0];
       const server = pair[1];
       this.state.acceptWebSocket(server);
       server.send(JSON.stringify({ type: "ready" }));
 
-      return new Response(null, {
+      const responseInit = {
         status: 101,
         webSocket: client,
         headers: { "Sec-WebSocket-Protocol": "rsb-agent" }
-      });
+      } as unknown as ResponseInit;
+      return new Response(null, responseInit);
     }
 
     if (url.pathname === "/wake" && request.method === "POST") {
@@ -48,17 +54,17 @@ export class BridgeWakeHub {
     return new Response("Not found", { status: 404 });
   }
 
-  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+  webSocketMessage(socket: WakeSocket, message: string | ArrayBuffer): void {
     if (message === "ping") {
       try { socket.send("pong"); } catch {}
     }
   }
 
-  webSocketClose(socket: WebSocket, code: number, reason: string, wasClean: boolean): void {
+  webSocketClose(socket: WakeSocket, code: number, reason: string, wasClean: boolean): void {
     try { socket.close(code, reason); } catch {}
   }
 
-  webSocketError(socket: WebSocket): void {
+  webSocketError(socket: WakeSocket): void {
     try { socket.close(1011, "WebSocket error"); } catch {}
   }
 }
