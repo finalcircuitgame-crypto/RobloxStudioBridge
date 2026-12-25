@@ -962,11 +962,11 @@ function waitForRemoteWakeOrTimeout(ms: number, observedVersion: number): Promis
   });
 }
 
-function startRemoteWakeConnection(): void {
+function startRemoteWakeConnection(agentToken: string): void {
   const maintain = async () => {
     let retryDelayMs = 5_000;
     while (true) {
-      let socket: WebSocket | null = null;
+      let socket: RelayWakeSocket | null = null;
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       try {
         const url = new URL("/api/v1/agent/connect", RELAY_URL);
@@ -974,8 +974,8 @@ function startRemoteWakeConnection(): void {
         const WebSocketCtor = (globalThis as unknown as {
           WebSocket: new (url: URL, protocols: string[]) => RelayWakeSocket;
         }).WebSocket;
-        socket = new WebSocketCtor(url, ["rsb-agent", AGENT_TOKEN]);
-        const activeSocket = socket;
+        const activeSocket = new WebSocketCtor(url, ["rsb-agent", agentToken]);
+        socket = activeSocket;
         let resolveClosed!: () => void;
         const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
         activeSocket.addEventListener("close", () => resolveClosed(), { once: true });
@@ -1188,7 +1188,7 @@ async function runRemoteWorker(): Promise<void> {
   remoteState = "connected";
   remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
-  startRemoteWakeConnection();
+  startRemoteWakeConnection(AGENT_TOKEN);
 
   // Durable Object push notifications wake the agent immediately when a
   // Studio command is queued. A five-minute fallback poll covers reconnect
