@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-interface Env { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; SUPABASE_ANON_KEY?:string; RSB_MCP_ALLOWED_HOSTS?:string; RSB_PUBLIC_ORIGIN?:string; RSB_ALLOWED_USER_ID?:string; RSB_DEFAULT_DEVICE_ID?:string; }
+interface WakeNamespace { idFromName(name:string):unknown; get(id:unknown):{fetch(request:Request):Promise<Response>}; }
+interface Env { BRIDGE_WAKE_HUB:WakeNamespace; SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; SUPABASE_ANON_KEY?:string; RSB_MCP_ALLOWED_HOSTS?:string; RSB_PUBLIC_ORIGIN?:string; RSB_ALLOWED_USER_ID?:string; RSB_DEFAULT_DEVICE_ID?:string; }
 type RequestContext={userId:string;requestId:string;userAgent:string|null;origin:string|null;host:string|null;mcpMethod:string|null;clientName:string|null;clientVersion:string|null};
 type Json=Record<string,any>;
 const base=(env:Env)=>env.SUPABASE_URL.replace(/\/$/,"");
@@ -47,11 +48,21 @@ async function resolveDeviceForUser(env:Env,userId:string):Promise<string|null>{
  }
  return deviceId;
 }
+async function notifyAgent(env:Env,deviceId:string):Promise<void>{
+ try{
+  const id=env.BRIDGE_WAKE_HUB.idFromName(deviceId);
+  await env.BRIDGE_WAKE_HUB.get(id).fetch(new Request("https://bridge-wake.internal/wake",{method:"POST"}));
+ }catch(error){
+  // The request is already durable in Postgres; slow agent polling is the fallback.
+  console.error("[RSB:wake] Could not notify the connected agent:",error);
+ }
+}
 async function queueStudioRequest(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
  const deviceId=await resolveDeviceForUser(env,context.userId);
  if(!deviceId)throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
  const id=crypto.randomUUID(),createdAt=new Date(),timeoutMs=tool==="publish_place"?55000:45000,expiresAt=new Date(createdAt.getTime()+timeoutMs);
  await rest(env,"bridge_requests",{method:"POST",body:JSON.stringify({request_id:id,user_id:context.userId,device_id:deviceId,tool_name:tool,args,status:"queued",created_at:createdAt.toISOString(),expires_at:expiresAt.toISOString()})});
+ await notifyAgent(env,deviceId);
  const traceDetails={tool,requestId:id,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,origin:context.origin,host:context.host,mcpMethod:context.mcpMethod,model:"not exposed by MCP client",args:summarizeArgs(args)};
  console.info("[RSB:TRACE]",JSON.stringify({event:"studio_tool_queued",...traceDetails}));
  // Successful tool activity is already represented by the request row and trace log.
