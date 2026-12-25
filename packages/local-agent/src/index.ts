@@ -938,6 +938,82 @@ if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const remoteWakeWaiters = new Set<() => void>();
+function signalRemotePoller(): void {
+  for (const wake of [...remoteWakeWaiters]) wake();
+}
+function waitForRemoteWakeOrTimeout(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      remoteWakeWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    remoteWakeWaiters.add(finish);
+  });
+}
+
+function startRemoteWakeConnection(): void {
+  const maintain = async () => {
+    let retryDelayMs = 5_000;
+    while (true) {
+      let socket: WebSocket | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      try {
+        const url = new URL("/api/v1/agent/connect", RELAY_URL);
+        // The token is sent as a WebSocket subprotocol, never in the URL or logs.
+        socket = new WebSocket(url, ["rsb-agent", AGENT_TOKEN]);
+        const activeSocket = socket;
+        let resolveClosed!: () => void;
+        const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
+        activeSocket.addEventListener("close", () => resolveClosed(), { once: true });
+
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            activeSocket.close();
+            reject(new Error("Relay wake socket connection timed out."));
+          }, 10_000);
+          activeSocket.addEventListener("open", () => {
+            clearTimeout(timeout);
+            resolve();
+          }, { once: true });
+          activeSocket.addEventListener("error", () => {
+            clearTimeout(timeout);
+            reject(new Error("Relay wake socket connection failed."));
+          }, { once: true });
+          activeSocket.addEventListener("close", () => {
+            clearTimeout(timeout);
+            reject(new Error("Relay wake socket closed before connecting."));
+          }, { once: true });
+        });
+
+        retryDelayMs = 5_000;
+        activeSocket.addEventListener("message", () => signalRemotePoller());
+        heartbeat = setInterval(() => {
+          if (activeSocket.readyState === WebSocket.OPEN) {
+            try { activeSocket.send("ping"); } catch {}
+          }
+        }, 30_000);
+        console.log("Remote push-wake channel connected.");
+        signalRemotePoller();
+        await closed;
+      } catch (error) {
+        console.warn("Remote push-wake channel unavailable; fallback polling remains active:",
+          error instanceof Error ? error.message : error);
+      } finally {
+        if (heartbeat) clearInterval(heartbeat);
+        if (socket) {
+          try { socket.close(); } catch {}
+        }
+      }
+      await wait(retryDelayMs);
+      retryDelayMs = Math.min(60_000, retryDelayMs * 2);
+    }
+  };
+  void maintain();
+}
+
 function summarizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -1092,13 +1168,13 @@ async function runRemoteWorker(): Promise<void> {
   remoteState = "connected";
   remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
+  startRemoteWakeConnection();
 
-  // The relay is an idle queue most of the day. A 300 ms empty-queue poll
-  // generated up to 288,000 Cloudflare Worker requests per device per day.
-  // Back off exponentially while idle, then return to a short interval as
-  // soon as work arrives. Jitter prevents multiple agents from synchronizing.
+  // Durable Object push notifications wake the agent immediately when a
+  // Studio command is queued. A five-minute fallback poll covers reconnect
+  // failures and missed notifications without constant idle Worker traffic.
   const MIN_IDLE_POLL_MS = 1_000;
-  const MAX_IDLE_POLL_MS = 30_000;
+  const MAX_IDLE_POLL_MS = 300_000;
   const MIN_ERROR_RETRY_MS = 1_000;
   const MAX_ERROR_RETRY_MS = 30_000;
   let idlePollDelayMs = MIN_IDLE_POLL_MS;
@@ -1114,7 +1190,7 @@ async function runRemoteWorker(): Promise<void> {
       }
       const response = await remoteAgentRequest("/api/v1/agent/next");
       if (response.status === 204) {
-        await waitWithJitter(idlePollDelayMs);
+        await waitForRemoteWakeOrTimeout(Math.max(250, Math.round(idlePollDelayMs * (0.85 + Math.random() * 0.3))));
         idlePollDelayMs = Math.min(MAX_IDLE_POLL_MS, idlePollDelayMs * 2);
         continue;
       }
