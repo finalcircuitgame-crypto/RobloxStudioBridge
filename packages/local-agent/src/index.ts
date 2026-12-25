@@ -1098,7 +1098,7 @@ async function runRemoteWorker(): Promise<void> {
   // Back off exponentially while idle, then return to a short interval as
   // soon as work arrives. Jitter prevents multiple agents from synchronizing.
   const MIN_IDLE_POLL_MS = 1_000;
-  const MAX_IDLE_POLL_MS = 10_000;
+  const MAX_IDLE_POLL_MS = 30_000;
   const MIN_ERROR_RETRY_MS = 1_000;
   const MAX_ERROR_RETRY_MS = 30_000;
   let idlePollDelayMs = MIN_IDLE_POLL_MS;
