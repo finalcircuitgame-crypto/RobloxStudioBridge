@@ -35,10 +35,22 @@ async function deviceForUser(env:Env,userId:string){
  const claimed=await db(env,"bridge_devices?device_id=eq."+encodeURIComponent(env.RSB_DEFAULT_DEVICE_ID)+"&user_id=is.null",{method:"PATCH",body:JSON.stringify({user_id:userId})});
  return claimed?.[0]?.device_id??null;
 }
+// Short-lived isolate cache avoids a database lookup on every agent queue poll.
+ // Revocations and device disablement take effect within at most 15 seconds.
+const agentAuthCache = new Map<string,{deviceId:string;expiresAt:number}>();
 async function requireAgent(env:Env,req:Request){
  const token=bearer(req);if(token.length<32)return null;
- const rows=await db(env,"bridge_devices?select=device_id&token_hash=eq."+await sha256(token)+"&disabled=eq.false&limit=1");
- return rows?.[0]?.device_id?String(rows[0].device_id):null;
+ const tokenHash=await sha256(token);
+ const cached=agentAuthCache.get(tokenHash);
+ if(cached && cached.expiresAt>Date.now())return cached.deviceId;
+ if(cached)agentAuthCache.delete(tokenHash);
+ const rows=await db(env,"bridge_devices?select=device_id&token_hash=eq."+tokenHash+"&disabled=eq.false&limit=1");
+ const deviceId=rows?.[0]?.device_id?String(rows[0].device_id):null;
+ if(deviceId){
+  if(agentAuthCache.size>=100)agentAuthCache.delete(agentAuthCache.keys().next().value!);
+  agentAuthCache.set(tokenHash,{deviceId,expiresAt:Date.now()+15_000});
+ }
+ return deviceId;
 }
 async function route(env:Env,req:Request):Promise<Response>{
  const url=new URL(req.url),path=url.pathname,method=req.method;
