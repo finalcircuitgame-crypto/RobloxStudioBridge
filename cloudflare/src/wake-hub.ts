@@ -5,6 +5,7 @@ interface WakeSocket {
 interface WakeSocketState {
   acceptWebSocket(socket: WakeSocket): void;
   getWebSockets(): WakeSocket[];
+  setWebSocketAutoResponse?(pair: unknown): void;
 }
 
 /**
@@ -12,7 +13,15 @@ interface WakeSocketState {
  * Idle agents keep one socket open; MCP queue writes send a tiny wake signal.
  */
 export class BridgeWakeHub {
-  constructor(private readonly state: WakeSocketState) {}
+  constructor(private readonly state: WakeSocketState) {
+    const Pair = (globalThis as unknown as {
+      WebSocketRequestResponsePair?: new (request: string, response: string) => unknown;
+    }).WebSocketRequestResponsePair;
+    if (Pair) {
+      // Answer keepalive messages inside Cloudflare without waking the hibernated DO.
+      this.state.setWebSocketAutoResponse?.(new Pair("ping", "pong"));
+    }
+  }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
