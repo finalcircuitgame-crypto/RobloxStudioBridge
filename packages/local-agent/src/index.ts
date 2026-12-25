@@ -944,10 +944,13 @@ interface RelayWakeSocket extends EventTarget {
   close(): void;
 }
 const remoteWakeWaiters = new Set<() => void>();
+let remoteWakeVersion = 0;
 function signalRemotePoller(): void {
+  remoteWakeVersion++;
   for (const wake of [...remoteWakeWaiters]) wake();
 }
-function waitForRemoteWakeOrTimeout(ms: number): Promise<void> {
+function waitForRemoteWakeOrTimeout(ms: number, observedVersion: number): Promise<void> {
+  if (remoteWakeVersion !== observedVersion) return Promise.resolve();
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
@@ -998,7 +1001,7 @@ function startRemoteWakeConnection(): void {
 
         retryDelayMs = 5_000;
         activeSocket.addEventListener("message", (event) => {
-          const data = (event as MessageEvent<string>).data;
+          const data = (event as unknown as { data?: unknown }).data;
           if (typeof data !== "string" || data === "pong") return;
           try {
             const message = JSON.parse(data) as { type?: string };
@@ -1205,9 +1208,13 @@ async function runRemoteWorker(): Promise<void> {
         await wait(250);
         continue;
       }
+      const wakeVersionBeforePoll = remoteWakeVersion;
       const response = await remoteAgentRequest("/api/v1/agent/next");
       if (response.status === 204) {
-        await waitForRemoteWakeOrTimeout(Math.max(250, Math.round(idlePollDelayMs * (0.85 + Math.random() * 0.3))));
+        await waitForRemoteWakeOrTimeout(
+          Math.max(250, Math.round(idlePollDelayMs * (0.85 + Math.random() * 0.3))),
+          wakeVersionBeforePoll
+        );
         idlePollDelayMs = Math.min(MAX_IDLE_POLL_MS, idlePollDelayMs * 2);
         continue;
       }
