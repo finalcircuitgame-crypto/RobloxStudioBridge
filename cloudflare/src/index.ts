@@ -113,9 +113,9 @@ async function route(env:Env,req:Request):Promise<Response>{
   if(!deviceId)return json({error:"Unauthorized"},401);
   const id=env.BRIDGE_WAKE_HUB.idFromName(deviceId);
   const stub=env.BRIDGE_WAKE_HUB.get(id);
-  return stub.fetch(new Request("https://bridge-wake.internal/connect",{
-   headers:{"Upgrade":"websocket","Sec-WebSocket-Protocol":"rsb-agent"}
-  }));
+  // Forward the original upgrade request so Cloudflare preserves its WebSocket handshake.
+  // The Durable Object selects only the non-secret "rsb-agent" subprotocol in its response.
+  return stub.fetch(req);
  }
  if(path==="/api/v1/agent/next"&&method==="POST"){
   const deviceId=await requireAgent(env,req);if(!deviceId)return json({error:"Unauthorized"},401);
