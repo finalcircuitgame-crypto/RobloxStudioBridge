@@ -938,6 +938,102 @@ if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+interface RelayWakeSocket extends EventTarget {
+  readyState: number;
+  send(data: string): void;
+  close(): void;
+}
+const remoteWakeWaiters = new Set<() => void>();
+let remoteWakeVersion = 0;
+function signalRemotePoller(): void {
+  remoteWakeVersion++;
+  for (const wake of [...remoteWakeWaiters]) wake();
+}
+function waitForRemoteWakeOrTimeout(ms: number, observedVersion: number): Promise<void> {
+  if (remoteWakeVersion !== observedVersion) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      remoteWakeWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    remoteWakeWaiters.add(finish);
+  });
+}
+
+function startRemoteWakeConnection(agentToken: string): void {
+  const maintain = async () => {
+    let retryDelayMs = 5_000;
+    while (true) {
+      let socket: RelayWakeSocket | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      try {
+        const url = new URL("/api/v1/agent/connect", RELAY_URL);
+        // The token is sent as a WebSocket subprotocol, never in the URL or logs.
+        const WebSocketCtor = (globalThis as unknown as {
+          WebSocket: new (url: URL, protocols: string[]) => RelayWakeSocket;
+        }).WebSocket;
+        const activeSocket = new WebSocketCtor(url, ["rsb-agent", agentToken]);
+        socket = activeSocket;
+        let resolveClosed!: () => void;
+        const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
+        activeSocket.addEventListener("close", () => resolveClosed(), { once: true });
+
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            activeSocket.close();
+            reject(new Error("Relay wake socket connection timed out."));
+          }, 10_000);
+          activeSocket.addEventListener("open", () => {
+            clearTimeout(timeout);
+            resolve();
+          }, { once: true });
+          activeSocket.addEventListener("error", () => {
+            clearTimeout(timeout);
+            reject(new Error("Relay wake socket connection failed."));
+          }, { once: true });
+          activeSocket.addEventListener("close", () => {
+            clearTimeout(timeout);
+            reject(new Error("Relay wake socket closed before connecting."));
+          }, { once: true });
+        });
+
+        retryDelayMs = 5_000;
+        activeSocket.addEventListener("message", (event) => {
+          const data = (event as unknown as { data?: unknown }).data;
+          if (typeof data !== "string" || data === "pong") return;
+          try {
+            const message = JSON.parse(data) as { type?: string };
+            if (message.type === "wake" || message.type === "ready") signalRemotePoller();
+          } catch {
+            // Ignore unrecognized control messages.
+          }
+        });
+        heartbeat = setInterval(() => {
+          if (activeSocket.readyState === 1) {
+            try { activeSocket.send("ping"); } catch {}
+          }
+        }, 30_000);
+        console.log("Remote push-wake channel connected.");
+        signalRemotePoller();
+        await closed;
+      } catch (error) {
+        console.warn("Remote push-wake channel unavailable; fallback polling remains active:",
+          error instanceof Error ? error.message : error);
+      } finally {
+        if (heartbeat) clearInterval(heartbeat);
+        if (socket) {
+          try { socket.close(); } catch {}
+        }
+      }
+      await wait(retryDelayMs);
+      retryDelayMs = Math.min(60_000, retryDelayMs * 2);
+    }
+  };
+  void maintain();
+}
+
 function summarizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -1092,15 +1188,34 @@ async function runRemoteWorker(): Promise<void> {
   remoteState = "connected";
   remoteLastError = null;
   console.log(`Remote relay worker enabled for device ${DEVICE_ID}.`);
+  startRemoteWakeConnection(AGENT_TOKEN);
+
+  // Durable Object push notifications wake the agent immediately when a
+  // Studio command is queued. A five-minute fallback poll covers reconnect
+  // failures and missed notifications without constant idle Worker traffic.
+  const MIN_IDLE_POLL_MS = 1_000;
+  const MAX_IDLE_POLL_MS = 300_000;
+  const MIN_ERROR_RETRY_MS = 1_000;
+  const MAX_ERROR_RETRY_MS = 30_000;
+  let idlePollDelayMs = MIN_IDLE_POLL_MS;
+  let errorRetryDelayMs = MIN_ERROR_RETRY_MS;
+  const waitWithJitter = (ms: number) =>
+    wait(Math.max(250, Math.round(ms * (0.85 + Math.random() * 0.3))));
+
   while (true) {
     try {
       if (activeRemoteJobs.size >= MAX_CONCURRENT_REMOTE_JOBS) {
-        await wait(100);
+        await wait(250);
         continue;
       }
+      const wakeVersionBeforePoll = remoteWakeVersion;
       const response = await remoteAgentRequest("/api/v1/agent/next");
       if (response.status === 204) {
-        await wait(300);
+        await waitForRemoteWakeOrTimeout(
+          Math.max(250, Math.round(idlePollDelayMs * (0.85 + Math.random() * 0.3))),
+          wakeVersionBeforePoll
+        );
+        idlePollDelayMs = Math.min(MAX_IDLE_POLL_MS, idlePollDelayMs * 2);
         continue;
       }
       if (!response.ok) {
@@ -1112,11 +1227,13 @@ async function runRemoteWorker(): Promise<void> {
         remoteState = "reconnecting";
         remoteLastError = `Relay poll failed: HTTP ${response.status}${reason ? ` — ${reason.slice(0, 300)}` : ""}`;
         console.error(remoteLastError);
-        await wait(1_000);
+        await waitWithJitter(errorRetryDelayMs);
+        errorRetryDelayMs = Math.min(MAX_ERROR_RETRY_MS, errorRetryDelayMs * 2);
         continue;
       }
       remoteState = "connected";
       remoteLastError = null;
+      errorRetryDelayMs = MIN_ERROR_RETRY_MS;
 
       const job = await response.json() as BridgeRequest;
       if (!job || typeof job.id !== "string" || !isToolName(job.tool) ||
@@ -1125,15 +1242,23 @@ async function runRemoteWorker(): Promise<void> {
         await wait(500);
         continue;
       }
-      if (job.expiresAt <= Date.now()) continue;
-      if (activeRemoteJobs.has(job.id)) continue;
+      if (job.expiresAt <= Date.now()) {
+        idlePollDelayMs = MIN_IDLE_POLL_MS;
+        continue;
+      }
+      if (activeRemoteJobs.has(job.id)) {
+        idlePollDelayMs = MIN_IDLE_POLL_MS;
+        continue;
+      }
 
+      idlePollDelayMs = MIN_IDLE_POLL_MS;
       activeRemoteJobs.add(job.id);
       void processRemoteJob(job);
       // Keep polling while the Studio plugin works through its local queue.
     } catch (error) {
       console.error("Remote relay worker error:", error instanceof Error ? error.message : error);
-      await wait(1_000);
+      await waitWithJitter(errorRetryDelayMs);
+      errorRetryDelayMs = Math.min(MAX_ERROR_RETRY_MS, errorRetryDelayMs * 2);
     }
   }
 }

@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-interface Env { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; SUPABASE_ANON_KEY?:string; RSB_MCP_ALLOWED_HOSTS?:string; RSB_PUBLIC_ORIGIN?:string; RSB_ALLOWED_USER_ID?:string; RSB_DEFAULT_DEVICE_ID?:string; }
+interface WakeNamespace { idFromName(name:string):unknown; get(id:unknown):{fetch(request:Request):Promise<Response>}; }
+interface Env { BRIDGE_WAKE_HUB:WakeNamespace; SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; SUPABASE_ANON_KEY?:string; RSB_MCP_ALLOWED_HOSTS?:string; RSB_PUBLIC_ORIGIN?:string; RSB_ALLOWED_USER_ID?:string; RSB_DEFAULT_DEVICE_ID?:string; }
 type RequestContext={userId:string;requestId:string;userAgent:string|null;origin:string|null;host:string|null;mcpMethod:string|null;clientName:string|null;clientVersion:string|null};
 type Json=Record<string,any>;
 const base=(env:Env)=>env.SUPABASE_URL.replace(/\/$/,"");
@@ -23,23 +24,49 @@ async function requireMcp(env:Env,req:Request):Promise<string|null>{
  const r=await fetch(base(env)+"/auth/v1/user",{headers:{apikey:env.SUPABASE_SERVICE_ROLE_KEY,authorization:"Bearer "+token}});
  if(!r.ok)return null;const user:any=await r.json();return typeof user.id==="string"?user.id:null;
 }
+// Cache paired-device resolution in warm isolates for short periods.
+const deviceCache = new Map<string,{deviceId:string;expiresAt:number}>();
 async function resolveDeviceForUser(env:Env,userId:string):Promise<string|null>{
+ const cached=deviceCache.get(userId);
+ if(cached && cached.expiresAt>Date.now())return cached.deviceId;
+ if(cached)deviceCache.delete(userId);
  const rows=await rest(env,"bridge_devices?select=device_id&user_id=eq."+encodeURIComponent(userId)+"&disabled=eq.false&order=last_seen_at.desc.nullslast&limit=1");
- if(rows?.[0]?.device_id)return String(rows[0].device_id);
+ if(rows?.[0]?.device_id){
+  const deviceId=String(rows[0].device_id);
+  if(deviceCache.size>=100)deviceCache.delete(deviceCache.keys().next().value!);
+  deviceCache.set(userId,{deviceId,expiresAt:Date.now()+30_000});
+  return deviceId;
+ }
  if(env.RSB_ALLOWED_USER_ID!==userId||!env.RSB_DEFAULT_DEVICE_ID)return null;
  const legacy=await rest(env,"bridge_devices?select=device_id&device_id=eq."+encodeURIComponent(env.RSB_DEFAULT_DEVICE_ID)+"&user_id=is.null&disabled=eq.false&limit=1");
  if(!legacy?.length)return null;
  const claimed=await rest(env,"bridge_devices?device_id=eq."+encodeURIComponent(env.RSB_DEFAULT_DEVICE_ID)+"&user_id=is.null",{method:"PATCH",body:JSON.stringify({user_id:userId})});
- return claimed?.[0]?.device_id??null;
+ const deviceId=claimed?.[0]?.device_id?String(claimed[0].device_id):null;
+ if(deviceId){
+  if(deviceCache.size>=100)deviceCache.delete(deviceCache.keys().next().value!);
+  deviceCache.set(userId,{deviceId,expiresAt:Date.now()+30_000});
+ }
+ return deviceId;
+}
+async function notifyAgent(env:Env,deviceId:string):Promise<void>{
+ try{
+  const id=env.BRIDGE_WAKE_HUB.idFromName(deviceId);
+  await env.BRIDGE_WAKE_HUB.get(id).fetch(new Request("https://bridge-wake.internal/wake",{method:"POST"}));
+ }catch(error){
+  // The request is already durable in Postgres; slow agent polling is the fallback.
+  console.error("[RSB:wake] Could not notify the connected agent:",error);
+ }
 }
 async function queueStudioRequest(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
  const deviceId=await resolveDeviceForUser(env,context.userId);
  if(!deviceId)throw new Error("No paired Roblox Studio device is registered for this account. Open the Windows Bridge app and pair a device.");
  const id=crypto.randomUUID(),createdAt=new Date(),timeoutMs=tool==="publish_place"?55000:45000,expiresAt=new Date(createdAt.getTime()+timeoutMs);
  await rest(env,"bridge_requests",{method:"POST",body:JSON.stringify({request_id:id,user_id:context.userId,device_id:deviceId,tool_name:tool,args,status:"queued",created_at:createdAt.toISOString(),expires_at:expiresAt.toISOString()})});
+ await notifyAgent(env,deviceId);
  const traceDetails={tool,requestId:id,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,origin:context.origin,host:context.host,mcpMethod:context.mcpMethod,model:"not exposed by MCP client",args:summarizeArgs(args)};
  console.info("[RSB:TRACE]",JSON.stringify({event:"studio_tool_queued",...traceDetails}));
- await logDiagnostic(env,"INFO","mcp","mcp.studio_request_started","MCP tool request queued for Roblox Studio.",traceDetails,context.userId);
+ // Successful tool activity is already represented by the request row and trace log.
+ // Keep persistent diagnostics for failures; avoid extra writes for routine success.
  // Return immediately. The caller checks the result in a separate MCP invocation,
  // so every Worker invocation uses only a handful of Supabase subrequests.
  return {status:"queued",requestId:id,tool,expiresAt:expiresAt.toISOString(),nextStep:"Call wait_for_studio_request with this requestId. If it is still pending, call again after a short delay."};
@@ -56,8 +83,6 @@ async function waitForStudioRequest(env:Env,requestId:string,context:RequestCont
  const claimed=await rest(env,"bridge_requests?request_id=eq."+encodeURIComponent(requestId)+"&user_id=eq."+encodeURIComponent(context.userId)+"&result_read_at=is.null",{method:"PATCH",body:JSON.stringify({result_read_at:new Date().toISOString()})});
  if(!claimed?.length)throw new Error("Studio result was already collected.");
  if(data.status==="failed")return {status:"failed",requestId,error:data.error??"Studio operation failed."};
- const completed={tool:data.tool_name,requestId,durationMs:undefined,outcome:"success"};
- await logDiagnostic(env,"INFO","mcp","mcp.studio_request_completed","Roblox Studio returned a successful tool result.",completed,context.userId);
  return {status:"completed",requestId,result:data.result};
 }
 async function callStudio(env:Env,tool:string,args:Record<string,unknown>,context:RequestContext):Promise<unknown>{
@@ -65,20 +90,16 @@ async function callStudio(env:Env,tool:string,args:Record<string,unknown>,contex
   const queued=await queueStudioRequest(env,tool,args,context) as {status?:string;requestId?:string;expiresAt?:string};
   if(queued.status!=="queued"||typeof queued.requestId!=="string")return queued;
 
-  // MCP clients expect a tool call to return its result, not a queue receipt.
-  // Keep the short wait inside the same invocation so clients do not need to
-  // discover and invoke a second polling tool. The agent normally completes
-  // within a couple of seconds; cap this wait to keep the Worker invocation
-  // bounded and leave the request available for explicit follow-up if slower.
+  // Only two short result checks here. Repeated 500 ms REST polling kept
+  // Workers open and generated many redundant database reads.
   const requestId=queued.requestId;
-  const deadline=Date.now()+12_000;
-  while(Date.now()<deadline){
-   await new Promise(resolve=>setTimeout(resolve,500));
+  for(let attempt=0;attempt<2;attempt++){
+   await new Promise(resolve=>setTimeout(resolve,750));
    const result=await waitForStudioRequest(env,requestId,context) as {status?:string};
    if(result.status!=="pending")return result;
   }
-  return {status:"pending",requestId,tool,expiresAt:queued.expiresAt,retryAfterMs:1000,
-   message:"Studio has not returned the result yet. The request remains active; poll wait_for_studio_request with this requestId."};
+  return {status:"pending",requestId,tool,expiresAt:queued.expiresAt,retryAfterMs:1500,
+   message:"Studio is still processing this request. It remains active; call wait_for_studio_request after retryAfterMs to collect the result."};
  }catch(error){
   await logDiagnostic(env,"ERROR","mcp","mcp.studio_request_failed",error instanceof Error?error.message:"Unknown Studio request failure.",{tool,gatewayRequestId:context.requestId,clientName:context.clientName,clientVersion:context.clientVersion,userAgent:context.userAgent,args:summarizeArgs(args),outcome:"failure"},context.userId);throw error;
  }

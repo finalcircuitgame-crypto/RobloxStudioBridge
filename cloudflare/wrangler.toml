@@ -15,3 +15,12 @@ run_worker_first = ["/health", "/api/*", "/login", "/login/", "/oauth/consent", 
 [vars]
 SUPABASE_URL = "https://aqqnwgqjxqjkgpxvlmsk.supabase.co"
 # Set RSB_PUBLIC_ORIGIN as a Worker variable after deployment.
+
+
+[[durable_objects.bindings]]
+name = "BRIDGE_WAKE_HUB"
+class_name = "BridgeWakeHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BridgeWakeHub"]

@@ -1,5 +1,8 @@
 import { handleMcp } from "./mcp";
+export { BridgeWakeHub } from "./wake-hub";
+interface WakeNamespace { idFromName(name:string):unknown; get(id:unknown):{fetch(request:Request):Promise<Response>}; }
 interface Env {
+  BRIDGE_WAKE_HUB: WakeNamespace;
   SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; SUPABASE_ANON_KEY?: string; SUPABASE_PUBLISHABLE_KEY?: string;
   RSB_ALLOWED_USER_ID?: string; RSB_DEFAULT_DEVICE_ID?: string; RSB_PUBLIC_ORIGIN?: string; ASSETS: { fetch(request: Request): Promise<Response> };
 }
@@ -35,10 +38,37 @@ async function deviceForUser(env:Env,userId:string){
  const claimed=await db(env,"bridge_devices?device_id=eq."+encodeURIComponent(env.RSB_DEFAULT_DEVICE_ID)+"&user_id=is.null",{method:"PATCH",body:JSON.stringify({user_id:userId})});
  return claimed?.[0]?.device_id??null;
 }
+// Short-lived isolate cache avoids a database lookup on every agent queue poll.
+ // Revocations and device disablement take effect within at most 15 seconds.
+const agentAuthCache = new Map<string,{deviceId:string;expiresAt:number}>();
 async function requireAgent(env:Env,req:Request){
  const token=bearer(req);if(token.length<32)return null;
- const rows=await db(env,"bridge_devices?select=device_id&token_hash=eq."+await sha256(token)+"&disabled=eq.false&limit=1");
- return rows?.[0]?.device_id?String(rows[0].device_id):null;
+ const tokenHash=await sha256(token);
+ const cached=agentAuthCache.get(tokenHash);
+ if(cached && cached.expiresAt>Date.now())return cached.deviceId;
+ if(cached)agentAuthCache.delete(tokenHash);
+ const rows=await db(env,"bridge_devices?select=device_id&token_hash=eq."+tokenHash+"&disabled=eq.false&limit=1");
+ const deviceId=rows?.[0]?.device_id?String(rows[0].device_id):null;
+ if(deviceId){
+  if(agentAuthCache.size>=100)agentAuthCache.delete(agentAuthCache.keys().next().value!);
+  agentAuthCache.set(tokenHash,{deviceId,expiresAt:Date.now()+15_000});
+ }
+ return deviceId;
+}
+async function notifyAgent(env:Env,deviceId:string):Promise<void>{
+ try{
+  const id=env.BRIDGE_WAKE_HUB.idFromName(deviceId);
+  const stub=env.BRIDGE_WAKE_HUB.get(id);
+  await stub.fetch(new Request("https://bridge-wake.internal/wake",{method:"POST"}));
+ }catch(error){
+  // Queue persistence is authoritative; the agent's slow poll remains a fallback.
+  console.error("[RSB:wake] Could not notify the connected agent:",error);
+ }
+}
+function websocketAgentToken(req:Request):string|null{
+ const offered=(req.headers.get("sec-websocket-protocol")??"").split(",").map(value=>value.trim());
+ if(offered[0]!=="rsb-agent"||!offered[1]||offered[1].length<32)return null;
+ return offered[1];
 }
 async function route(env:Env,req:Request):Promise<Response>{
  const url=new URL(req.url),path=url.pathname,method=req.method;
@@ -75,6 +105,18 @@ async function route(env:Env,req:Request):Promise<Response>{
   if(ok!==true)return json({error:"Too many active pairing codes, or pairing request invalid"},429);
   return json({deviceId,pairingCode:code,expiresAt,expiresInSeconds:600},201);
  }
+ if(path==="/api/v1/agent/connect"&&method==="GET"){
+  const token=websocketAgentToken(req);
+  if(!token)return json({error:"Unauthorized"},401);
+  const authRequest=new Request(req.url,{headers:{authorization:"Bearer "+token}});
+  const deviceId=await requireAgent(env,authRequest);
+  if(!deviceId)return json({error:"Unauthorized"},401);
+  const id=env.BRIDGE_WAKE_HUB.idFromName(deviceId);
+  const stub=env.BRIDGE_WAKE_HUB.get(id);
+  // Forward the original upgrade request so Cloudflare preserves its WebSocket handshake.
+  // The Durable Object selects only the non-secret "rsb-agent" subprotocol in its response.
+  return stub.fetch(req);
+ }
  if(path==="/api/v1/agent/next"&&method==="POST"){
   const deviceId=await requireAgent(env,req);if(!deviceId)return json({error:"Unauthorized"},401);
   const data:any=await rpc(env,"claim_bridge_request",{p_device_id:deviceId});const job=Array.isArray(data)?data[0]:data;
@@ -94,6 +136,7 @@ async function route(env:Env,req:Request):Promise<Response>{
   if(typeof tool!=="string"||!TOOL_ALLOWLIST.has(tool)||!args||typeof args!=="object"||Array.isArray(args))return json({error:"Invalid tool request"},400);
   const id=crypto.randomUUID(),now=new Date(),expires=new Date(now.getTime()+45000);
   await db(env,"bridge_requests",{method:"POST",body:JSON.stringify({request_id:id,user_id:userId,device_id:deviceId,tool_name:tool,args,status:"queued",created_at:now.toISOString(),expires_at:expires.toISOString()})});
+  await notifyAgent(env,deviceId);
   return json({id,status:"queued",expiresAt:expires.getTime()},202);
  }
  const match=path.match(/^\/api\/v1\/mcp\/results\/([0-9a-f-]{36})$/i);

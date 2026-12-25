@@ -13,14 +13,18 @@ Vercel MCP gateway + OAuth protected-resource metadata
    v
 Supabase Postgres durable queue + diagnostic history
    ^
-   | outbound HTTPS + per-device agent token
-Windows local agent
+   | authenticated queue write + wake notification
+   v
+Supabase Postgres durable queue  <----  Cloudflare Durable Object (per-device wake hub)
+   ^                                             ^
+   | claim/result HTTPS                          | persistent authenticated WebSocket
+Windows local agent  ----------------------------+
    | authenticated loopback HTTP
    v
 Roblox Studio plugin
 ```
 
-The Windows agent makes outbound requests to the relay. The local PC does not need an inbound public port. The Studio plugin only talks to the loopback agent.
+The Windows agent makes outbound requests to the relay. The local PC does not need an inbound public port. The Studio plugin only talks to the loopback agent.\n\nThe Windows agent maintains an outbound WebSocket to a per-device Cloudflare Durable Object. When an MCP command is queued, the Worker sends a small wake signal over that socket; the agent then claims the durable Postgres job. A five-minute polling fallback covers disconnected sockets and missed wake signals. The wake socket authenticates with the per-device token as a WebSocket subprotocol, never in the URL. The Durable Object uses WebSocket hibernation, so idle agents do not require a constant stream of HTTP Worker requests.
 
 ## OAuth setup
 
