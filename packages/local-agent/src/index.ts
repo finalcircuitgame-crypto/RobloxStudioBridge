@@ -938,6 +938,11 @@ if (!RELAY_URL && (AGENT_TOKEN || PAIRING_CODE)) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+interface RelayWakeSocket extends EventTarget {
+  readyState: number;
+  send(data: string): void;
+  close(): void;
+}
 const remoteWakeWaiters = new Set<() => void>();
 function signalRemotePoller(): void {
   for (const wake of [...remoteWakeWaiters]) wake();
@@ -963,7 +968,10 @@ function startRemoteWakeConnection(): void {
       try {
         const url = new URL("/api/v1/agent/connect", RELAY_URL);
         // The token is sent as a WebSocket subprotocol, never in the URL or logs.
-        socket = new WebSocket(url, ["rsb-agent", AGENT_TOKEN]);
+        const WebSocketCtor = (globalThis as unknown as {
+          WebSocket: new (url: URL, protocols: string[]) => RelayWakeSocket;
+        }).WebSocket;
+        socket = new WebSocketCtor(url, ["rsb-agent", AGENT_TOKEN]);
         const activeSocket = socket;
         let resolveClosed!: () => void;
         const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
@@ -989,9 +997,18 @@ function startRemoteWakeConnection(): void {
         });
 
         retryDelayMs = 5_000;
-        activeSocket.addEventListener("message", () => signalRemotePoller());
+        activeSocket.addEventListener("message", (event) => {
+          const data = (event as MessageEvent<string>).data;
+          if (typeof data !== "string" || data === "pong") return;
+          try {
+            const message = JSON.parse(data) as { type?: string };
+            if (message.type === "wake" || message.type === "ready") signalRemotePoller();
+          } catch {
+            // Ignore unrecognized control messages.
+          }
+        });
         heartbeat = setInterval(() => {
-          if (activeSocket.readyState === WebSocket.OPEN) {
+          if (activeSocket.readyState === 1) {
             try { activeSocket.send("ping"); } catch {}
           }
         }, 30_000);
