@@ -17,7 +17,7 @@ export class BridgeWakeHub {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === "/connect" && request.method === "GET") {
+    if ((url.pathname === "/connect" || url.pathname === "/api/v1/agent/connect") && request.method === "GET") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return new Response("WebSocket upgrade required", { status: 426 });
       }
