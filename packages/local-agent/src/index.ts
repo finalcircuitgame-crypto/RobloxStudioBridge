@@ -67,6 +67,7 @@ async function persistSessionSelection(session: PluginIdentity): Promise<void> {
   }, null, 2), "utf8");
 }
 const execFileAsync = promisify(execFile);
+const managedChildren = new Set<ReturnType<typeof spawn>>();
 let recordingProcess: ReturnType<typeof spawn> | null = null;
 let recordingPath: string | null = null;
 let recordingStartedAt: number | null = null;
@@ -111,6 +112,8 @@ async function captureStudioScreenshot(studioId: string): Promise<unknown> {
     "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"
   ];
   const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  managedChildren.add(child);
+  child.once("exit", () => managedChildren.delete(child));
   const stdout: Buffer[] = [];
   let stderr = "";
   child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -177,6 +180,8 @@ async function publishThroughNativeStudioMcp(studioId: string): Promise<unknown>
     child = spawn("cmd.exe", ["/d", "/c", "call", join(process.env.LOCALAPPDATA, "Roblox", "mcp.bat")], {
       windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
     });
+    managedChildren.add(child);
+    child.once("exit", () => managedChildren.delete(child));
   } catch (error) {
     if (keepNativeMcpHost) nativeMcpHostClaimed = false;
     publishingStudioIds.delete(studioId);
@@ -714,7 +719,13 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/shutdown") {
       send(res, 200, { ok: true });
-      setTimeout(() => server.close(() => process.exit(0)), 100);
+      setTimeout(() => {
+        server.close();
+        for (const child of managedChildren) {
+          try { child.kill(); } catch {}
+        }
+        setTimeout(() => process.exit(0), 250);
+      }, 100);
       return;
     }
 
@@ -920,6 +931,27 @@ server.listen(PORT, HOST, () => {
   console.log(`RobloxStudioBridge agent listening on http://${HOST}:${PORT}`);
   console.log("Loopback-only listener enabled. Never expose this port to the public internet.");
 });
+
+// The desktop app owns this agent. A watchdog also covers Windows Task
+// Manager's End task, which cannot run the app's normal shutdown handlers.
+const parentPid = Number(process.env.RSB_PARENT_PID ?? 0);
+if (Number.isSafeInteger(parentPid) && parentPid > 0) {
+  const parentWatchdog = setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      console.log("Desktop app exited; stopping the local agent.");
+      clearInterval(parentWatchdog);
+      server.close();
+      for (const child of managedChildren) {
+        try { child.kill(); } catch {}
+      }
+      setTimeout(() => process.exit(0), 250);
+    }
+  }, 1500);
+  parentWatchdog.unref();
+}
+
 
 
 const RELAY_URL = process.env.RSB_RELAY_URL?.replace(/\/+$/, "");
