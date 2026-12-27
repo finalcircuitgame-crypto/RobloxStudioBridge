@@ -456,6 +456,11 @@ function normalizeEmail(email) {
   return String(email ?? "").trim().toLowerCase();
 }
 
+ipcMain.handle("app:check-updates", async () => {
+  await checkForUpdates(true);
+  return { checked: true };
+});
+
 ipcMain.handle("auth:sign-up", async (_event, { email, password }) => {
   const normalizedEmail = normalizeEmail(email);
   const { data, error } = await supabase.auth.signUp({ email: normalizedEmail, password: String(password) });
