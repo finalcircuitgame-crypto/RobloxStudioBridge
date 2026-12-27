@@ -60,6 +60,7 @@ async function refresh() {
       ? "Your local agent is running. Install or refresh the Studio plugin to finish connecting."
       : "Connect your Roblox Studio plugin and local agent in one step. Your projects stay on your PC.";
   $("connectStudio").textContent = studioReady ? "Reinstall / refresh Studio plugin" : "Connect Roblox Studio";
+  $("stopAgent").classList.toggle("hidden", !status.agentHealthy);
   $("deviceLabel").textContent = "This PC · " + (status.deviceId ? status.deviceId.slice(0, 8) : "Local agent");
 
   $("studioStatus").textContent = [
@@ -115,6 +116,12 @@ $("startAgentOnly").addEventListener("click", () => run($("startAgentOnly"), asy
   const result = await window.bridge.startAgentOnly();
   await refresh();
   message(result.message || "Local agent started.", true);
+}));
+
+$("stopAgent").addEventListener("click", () => run($("stopAgent"), async () => {
+  const result = await window.bridge.stopAgent();
+  await refresh();
+  message(result.message || "Local agent stopped.", true);
 }));
 
 $("copyUrl").addEventListener("click", () => run($("copyUrl"), async () => {
