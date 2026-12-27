@@ -25,10 +25,11 @@ local BOOTSTRAP_SECRET = "__RSB_BOOTSTRAP_SECRET__"
 -- game.Name is often the generic place name ("Place1"), while Studio's
 -- title bar shows the published place asset name. Resolve that display name
 -- from Roblox and keep game.Name only as a safe offline/unsaved fallback.
-local cachedPlaceDisplayName: string? = nil
+local cachedPlaceDisplayNames: {[number]: string} = {}
 local function getPlaceDisplayName(): string
-    if cachedPlaceDisplayName and cachedPlaceDisplayName ~= "" then
-        return cachedPlaceDisplayName
+    local cached = cachedPlaceDisplayNames[game.PlaceId]
+    if cached and cached ~= "" then
+        return cached
     end
 
     local fallback = game.Name
@@ -40,7 +41,7 @@ local function getPlaceDisplayName(): string
         return MarketplaceService:GetProductInfo(game.PlaceId)
     end)
     if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
-        cachedPlaceDisplayName = info.Name
+        cachedPlaceDisplayNames[game.PlaceId] = info.Name
         return info.Name
     end
 
@@ -85,10 +86,10 @@ local widgetInfo = DockWidgetPluginGuiInfo.new(
     Enum.InitialDockState.Right,
     false,
     false,
-    460,
-    700,
-    380,
-    520
+    420,
+    760,
+    340,
+    480
 )
 local widget = plugin:CreateDockWidgetPluginGuiAsync("RobloxStudioBridge.Main", widgetInfo)
 widget.Title = "RobloxStudioBridge"
@@ -108,24 +109,33 @@ local function make(className: string, props: {[string]: any}, parent: Instance)
     return object
 end
 
-local root = make("Frame", {
+local root = make("ScrollingFrame", {
     Name = "Root",
-    BackgroundColor3 = Color3.fromRGB(17, 19, 26),
+    BackgroundColor3 = Color3.fromRGB(246, 248, 247),
     BorderSizePixel = 0,
-    Size = UDim2.fromScale(1, 1)
-}, widget) :: Frame
+    Size = UDim2.fromScale(1, 1),
+    CanvasSize = UDim2.fromOffset(0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    ScrollBarThickness = 5,
+    ScrollBarImageColor3 = Color3.fromRGB(166, 184, 174),
+    ScrollBarImageTransparency = 0.15
+}, widget) :: ScrollingFrame
 
 make("UIPadding", {
-    PaddingTop = UDim.new(0, 14),
-    PaddingBottom = UDim.new(0, 14),
-    PaddingLeft = UDim.new(0, 14),
-    PaddingRight = UDim.new(0, 14)
+    PaddingTop = UDim.new(0, 18),
+    PaddingBottom = UDim.new(0, 18),
+    PaddingLeft = UDim.new(0, 16),
+    PaddingRight = UDim.new(0, 16)
 }, root)
 
-make("UIListLayout", {
-    Padding = UDim.new(0, 10),
+local rootList = make("UIListLayout", {
+    Padding = UDim.new(0, 11),
     SortOrder = Enum.SortOrder.LayoutOrder
-}, root)
+}, root) :: UIListLayout
+rootList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    root.CanvasSize = UDim2.fromOffset(0, rootList.AbsoluteContentSize.Y + 30)
+end)
 
 local function round(parent: Instance, radius: number?)
     make("UICorner", { CornerRadius = UDim.new(0, radius or 10) }, parent)
@@ -133,7 +143,7 @@ end
 
 local function outline(parent: Instance, color: Color3?, transparency: number?)
     make("UIStroke", {
-        Color = color or Color3.fromRGB(52, 59, 73),
+        Color = color or Color3.fromRGB(225, 232, 227),
         Transparency = transparency or 0.2,
         Thickness = 1
     }, parent)
@@ -142,12 +152,12 @@ end
 local function card(name: string, height: number): Frame
     local frame = make("Frame", {
         Name = name,
-        BackgroundColor3 = Color3.fromRGB(25, 29, 39),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, height)
     }, root) :: Frame
     round(frame, 12)
-    outline(frame)
+    outline(frame, Color3.fromRGB(225, 232, 227), 0)
     return frame
 end
 
@@ -162,9 +172,9 @@ make("TextLabel", {
     Position = UDim2.fromOffset(2, 0),
     Size = UDim2.new(1, -4, 0, 27),
     Font = Enum.Font.GothamBold,
-    Text = "STUDIO BRIDGE",
-    TextColor3 = Color3.fromRGB(238, 243, 255),
-    TextSize = 19,
+    Text = "Roblox Studio Bridge",
+    TextColor3 = Color3.fromRGB(31, 48, 39),
+    TextSize = 21,
     TextXAlignment = Enum.TextXAlignment.Left
 }, header)
 
@@ -173,8 +183,8 @@ make("TextLabel", {
     Position = UDim2.fromOffset(3, 29),
     Size = UDim2.new(1, -6, 0, 18),
     Font = Enum.Font.Gotham,
-    Text = "LOCAL CONTROL PLANE  /  MCP TRANSPORT",
-    TextColor3 = Color3.fromRGB(126, 143, 170),
+    Text = "YOUR STUDIO WORKSPACE  ·  LIVE CONNECTION",
+    TextColor3 = Color3.fromRGB(119, 135, 125),
     TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Left
 }, header)
@@ -182,7 +192,7 @@ make("TextLabel", {
 local statusCard = card("ConnectionStatus", 72)
 local statusDot = make("Frame", {
     Name = "StatusIndicator",
-    BackgroundColor3 = Color3.fromRGB(226, 166, 79),
+    BackgroundColor3 = Color3.fromRGB(201, 145, 61),
     BorderSizePixel = 0,
     Position = UDim2.fromOffset(14, 17),
     Size = UDim2.fromOffset(10, 10)
@@ -196,7 +206,7 @@ local statusLabel = make("TextLabel", {
     Size = UDim2.new(1, -46, 0, 22),
     Font = Enum.Font.GothamSemibold,
     Text = "Agent not connected",
-    TextColor3 = Color3.fromRGB(235, 194, 125),
+    TextColor3 = Color3.fromRGB(151, 103, 42),
     TextSize = 13,
     TextXAlignment = Enum.TextXAlignment.Left
 }, statusCard) :: TextLabel
@@ -208,7 +218,7 @@ local statusDetail = make("TextLabel", {
     Size = UDim2.new(1, -46, 0, 24),
     Font = Enum.Font.Gotham,
     Text = "Waiting for a local agent heartbeat.",
-    TextColor3 = Color3.fromRGB(139, 151, 173),
+    TextColor3 = Color3.fromRGB(111, 127, 117),
     TextSize = 10,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -217,8 +227,8 @@ local statusDetail = make("TextLabel", {
 
 local function setStatus(message: string, good: boolean?, detail: string?)
     statusLabel.Text = message
-    statusLabel.TextColor3 = good and Color3.fromRGB(123, 224, 171) or Color3.fromRGB(235, 194, 125)
-    statusDot.BackgroundColor3 = good and Color3.fromRGB(72, 211, 145) or Color3.fromRGB(226, 166, 79)
+    statusLabel.TextColor3 = good and Color3.fromRGB(48, 139, 96) or Color3.fromRGB(151, 103, 42)
+    statusDot.BackgroundColor3 = good and Color3.fromRGB(48, 160, 105) or Color3.fromRGB(201, 145, 61)
     statusDetail.Text = detail or (good and "Local agent is responding." or "Check the local agent and HTTP Requests permission.")
 end
 
@@ -227,7 +237,7 @@ local tokenHeader = make("TextLabel", {
     Size = UDim2.new(1, 0, 0, 18),
     Font = Enum.Font.GothamSemibold,
     Text = "DEVICE AUTHENTICATION",
-    TextColor3 = Color3.fromRGB(159, 177, 207),
+    TextColor3 = Color3.fromRGB(104, 124, 111),
     TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left
 }, root)
@@ -238,21 +248,21 @@ local tokenBox = make("TextBox", {
     PlaceholderText = "Local agent token · 32+ characters",
     Text = initialToken == "" and "" or "A local token was installed automatically.",
     Size = UDim2.new(1, 0, 0, 40),
-    BackgroundColor3 = Color3.fromRGB(29, 34, 45),
-    TextColor3 = Color3.fromRGB(239, 243, 250),
-    PlaceholderColor3 = Color3.fromRGB(113, 126, 148),
+    BackgroundColor3 = Color3.fromRGB(248, 250, 248),
+    TextColor3 = Color3.fromRGB(39, 55, 44),
+    PlaceholderColor3 = Color3.fromRGB(145, 160, 149),
     Font = Enum.Font.Code,
     TextSize = 12
 }, root) :: TextBox
 tokenBox.Visible = initialToken == ""
 round(tokenBox, 9)
-outline(tokenBox, Color3.fromRGB(65, 78, 101), 0.35)
+outline(tokenBox, Color3.fromRGB(213, 224, 216), 0.35)
 
 local saveButton = make("TextButton", {
     Name = "ConnectButton",
     Text = initialToken ~= "" and "CONNECT" or "SAVE TOKEN  ·  CONNECT",
     Size = UDim2.new(1, 0, 0, 38),
-    BackgroundColor3 = Color3.fromRGB(69, 111, 204),
+    BackgroundColor3 = Color3.fromRGB(43, 126, 91),
     TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold,
     TextSize = 11,
@@ -265,7 +275,7 @@ local infoLabel = make("TextLabel", {
     Size = UDim2.new(1, 0, 0, 34),
     Font = Enum.Font.Gotham,
     Text = "HTTP Requests must be enabled. Your token stays in this Studio plugin's local settings. Never expose the agent port publicly.",
-    TextColor3 = Color3.fromRGB(123, 137, 160),
+    TextColor3 = Color3.fromRGB(112, 129, 117),
     TextSize = 10,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left
@@ -278,7 +288,7 @@ make("TextLabel", {
     Size = UDim2.new(1, -26, 0, 16),
     Font = Enum.Font.GothamSemibold,
     Text = "ACTIVE STUDIO SESSION",
-    TextColor3 = Color3.fromRGB(159, 177, 207),
+    TextColor3 = Color3.fromRGB(104, 124, 111),
     TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Left
 }, sessionCard)
@@ -290,7 +300,7 @@ local sessionLabel = make("TextLabel", {
     Size = UDim2.new(1, -26, 0, 25),
     Font = Enum.Font.Code,
     Text = "Waiting for session registration…",
-    TextColor3 = Color3.fromRGB(207, 216, 231),
+    TextColor3 = Color3.fromRGB(54, 70, 59),
     TextSize = 10,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left
@@ -301,7 +311,7 @@ local selectSessionButton = make("TextButton", {
     Text = "USE THIS STUDIO WINDOW",
     Position = UDim2.fromOffset(13, 61),
     Size = UDim2.new(1, -26, 0, 30),
-    BackgroundColor3 = Color3.fromRGB(69, 111, 204),
+    BackgroundColor3 = Color3.fromRGB(43, 126, 91),
     TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold,
     TextSize = 10,
@@ -316,20 +326,20 @@ make("TextLabel", {
     Size = UDim2.new(1, -26, 0, 18),
     Font = Enum.Font.GothamSemibold,
     Text = "LIVE DIAGNOSTICS",
-    TextColor3 = Color3.fromRGB(159, 177, 207),
+    TextColor3 = Color3.fromRGB(104, 124, 111),
     TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Left
 }, diagnosticsCard)
 
 local diagnosticsScroll = make("ScrollingFrame", {
     Name = "DiagnosticLog",
-    BackgroundColor3 = Color3.fromRGB(17, 20, 28),
+    BackgroundColor3 = Color3.fromRGB(247, 249, 247),
     BorderSizePixel = 0,
     Position = UDim2.fromOffset(10, 31),
     Size = UDim2.new(1, -20, 1, -41),
     CanvasSize = UDim2.fromOffset(0, 0),
     ScrollBarThickness = 4,
-    ScrollBarImageColor3 = Color3.fromRGB(83, 103, 139)
+    ScrollBarImageColor3 = Color3.fromRGB(174, 190, 178)
 }, diagnosticsCard) :: ScrollingFrame
 round(diagnosticsScroll, 7)
 
@@ -340,7 +350,7 @@ local diagnosticsText = make("TextLabel", {
     Size = UDim2.new(1, -16, 0, 20),
     Font = Enum.Font.Code,
     Text = "No diagnostic events yet.",
-    TextColor3 = Color3.fromRGB(146, 164, 191),
+    TextColor3 = Color3.fromRGB(94, 112, 99),
     TextSize = 10,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left,
