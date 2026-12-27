@@ -10,5 +10,7 @@ contextBridge.exposeInMainWorld("bridge", {
   startAgentOnly: () => ipcRenderer.invoke("bridge:start-agent-only"),
   stopAgent: () => ipcRenderer.invoke("bridge:stop-agent"),
   connectChatGPT: () => ipcRenderer.invoke("bridge:connect-chatgpt"),
-  copyMcpUrl: () => ipcRenderer.invoke("bridge:copy-mcp-url")
+  copyMcpUrl: () => ipcRenderer.invoke("bridge:copy-mcp-url"),
+  checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
+  onUpdateStatus: (callback) => ipcRenderer.on("app:update-status", (_event, status) => callback(status))
 });
