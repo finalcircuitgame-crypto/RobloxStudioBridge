@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("bridge", {
   importLegacy: () => ipcRenderer.invoke("bridge:import-legacy"),
   connectStudio: () => ipcRenderer.invoke("bridge:connect-studio"),
   startAgentOnly: () => ipcRenderer.invoke("bridge:start-agent-only"),
+  stopAgent: () => ipcRenderer.invoke("bridge:stop-agent"),
   connectChatGPT: () => ipcRenderer.invoke("bridge:connect-chatgpt"),
   copyMcpUrl: () => ipcRenderer.invoke("bridge:copy-mcp-url")
 });
