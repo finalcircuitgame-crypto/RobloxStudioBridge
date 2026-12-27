@@ -148,3 +148,18 @@ $("refreshStatus").addEventListener("click", () => run($("refreshStatus"), async
 
 refresh().catch(error => message(error.message));
 setInterval(() => refresh().catch(() => {}), 7000);
+
+
+$("checkUpdates").addEventListener("click", () => run($("checkUpdates"), async () => {
+  await window.bridge.checkForUpdates();
+  message("Checking GitHub for a newer Bridge release…", true);
+}));
+
+window.bridge.onUpdateStatus((status) => {
+  message(status.message, status.kind !== "error");
+  if (status.kind === "success" && status.message.includes("up to date")) {
+    $("versionLabel").textContent = "UP TO DATE";
+  } else if (status.message.includes("found")) {
+    $("versionLabel").textContent = "UPDATE AVAILABLE";
+  }
+});
