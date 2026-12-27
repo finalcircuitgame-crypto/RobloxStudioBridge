@@ -12,6 +12,7 @@ local Selection = game:GetService("Selection")
 local Stats = game:GetService("Stats")
 local Workspace = game:GetService("Workspace")
 local MarketplaceService = game:GetService("MarketplaceService")
+local TweenService = game:GetService("TweenService")
 
 local BASE_URL = "http://localhost:32145"
 local POLL_INTERVAL = 0.6
@@ -170,7 +171,7 @@ local header = make("Frame", {
 make("TextLabel", {
     BackgroundTransparency = 1,
     Position = UDim2.fromOffset(2, 0),
-    Size = UDim2.new(1, -4, 0, 27),
+    Size = UDim2.new(1, -54, 0, 27),
     Font = Enum.Font.GothamBold,
     Text = "Roblox Studio Bridge",
     TextColor3 = Color3.fromRGB(31, 48, 39),
@@ -181,7 +182,7 @@ make("TextLabel", {
 make("TextLabel", {
     BackgroundTransparency = 1,
     Position = UDim2.fromOffset(3, 29),
-    Size = UDim2.new(1, -6, 0, 18),
+    Size = UDim2.new(1, -54, 0, 18),
     Font = Enum.Font.Gotham,
     Text = "YOUR STUDIO WORKSPACE  ·  LIVE CONNECTION",
     TextColor3 = Color3.fromRGB(119, 135, 125),
@@ -363,6 +364,163 @@ local function refreshDiagnostics(lines: {string})
     diagnosticsText.Size = UDim2.new(1, -16, 0, height)
     diagnosticsScroll.CanvasSize = UDim2.fromOffset(0, height + 12)
     diagnosticsScroll.CanvasPosition = Vector2.new(0, math.max(0, height - diagnosticsScroll.AbsoluteWindowSize.Y))
+end
+
+
+-- Navigation shell: Overview, Diagnostics and Settings are separate pages.
+-- The hamburger menu keeps the Studio dock compact while exposing the full toolset.
+local function createPage(name: string): Frame
+    local page = make("Frame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Visible = false
+    }, root) :: Frame
+    make("UIListLayout", {
+        Padding = UDim.new(0, 11),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, page)
+    return page
+end
+
+local overviewPage = createPage("OverviewPage")
+local diagnosticsPage = createPage("DiagnosticsPage")
+local settingsPage = createPage("SettingsPage")
+
+header.Parent = overviewPage
+statusCard.Parent = overviewPage
+sessionCard.Parent = overviewPage
+diagnosticsCard.Parent = diagnosticsPage
+tokenHeader.Parent = settingsPage
+tokenBox.Parent = settingsPage
+saveButton.Parent = settingsPage
+infoLabel.Parent = settingsPage
+
+local function makeNavButton(parent: Instance, label: string, order: number): TextButton
+    local button = make("TextButton", {
+        Name = label:gsub("%s+", "") .. "MenuItem",
+        LayoutOrder = order,
+        Size = UDim2.new(1, -12, 0, 36),
+        Position = UDim2.fromOffset(6, 0),
+        BackgroundColor3 = Color3.fromRGB(244, 248, 245),
+        BorderSizePixel = 0,
+        Text = label,
+        TextColor3 = Color3.fromRGB(48, 75, 58),
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        AutoButtonColor = false,
+        ZIndex = 32
+    }, parent) :: TextButton
+    make("UIPadding", { PaddingLeft = UDim.new(0, 12) }, button)
+    round(button, 9)
+    button.MouseEnter:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(229, 241, 233) }):Play()
+    end)
+    button.MouseLeave:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.18), { BackgroundColor3 = Color3.fromRGB(244, 248, 245) }):Play()
+    end)
+    return button
+end
+
+local menuButton = make("TextButton", {
+    Name = "HamburgerMenu",
+    Position = UDim2.new(1, -42, 0, 5),
+    Size = UDim2.fromOffset(36, 36),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BorderSizePixel = 0,
+    Text = "☰",
+    TextColor3 = Color3.fromRGB(52, 92, 68),
+    Font = Enum.Font.GothamBold,
+    TextSize = 17,
+    AutoButtonColor = false,
+    ZIndex = 30
+}, header) :: TextButton
+round(menuButton, 11)
+outline(menuButton, Color3.fromRGB(220, 232, 224), 0)
+
+local menuPanel = make("Frame", {
+    Name = "NavigationDropdown",
+    Position = UDim2.new(1, -194, 0, 58),
+    Size = UDim2.fromOffset(184, 166),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 30
+}, widget) :: Frame
+round(menuPanel, 14)
+outline(menuPanel, Color3.fromRGB(215, 229, 219), 0)
+make("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, menuPanel)
+make("UIPadding", {
+    PaddingTop = UDim.new(0, 9),
+    PaddingBottom = UDim.new(0, 9)
+}, menuPanel)
+
+local menuTitle = make("TextLabel", {
+    LayoutOrder = 0,
+    Size = UDim2.new(1, -18, 0, 20),
+    Position = UDim2.fromOffset(9, 0),
+    BackgroundTransparency = 1,
+    Text = "WORKSPACE MENU",
+    TextColor3 = Color3.fromRGB(126, 148, 133),
+    Font = Enum.Font.GothamBold,
+    TextSize = 9,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 32
+}, menuPanel)
+
+local overviewNav = makeNavButton(menuPanel, "Overview", 1)
+local diagnosticsNav = makeNavButton(menuPanel, "Diagnostics", 2)
+local settingsNav = makeNavButton(menuPanel, "Settings", 3)
+
+local activePage: Frame? = nil
+local function showPage(target: Frame)
+    if activePage == target then
+        menuPanel.Visible = false
+        return
+    end
+    if activePage then
+        activePage.Visible = false
+    end
+    activePage = target
+    target.Visible = true
+    target.Position = UDim2.fromOffset(0, 7)
+    TweenService:Create(target, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.fromOffset(0, 0)
+    }):Play()
+    menuPanel.Visible = false
+end
+
+menuButton.Activated:Connect(function()
+    menuPanel.Visible = not menuPanel.Visible
+end)
+overviewNav.Activated:Connect(function() showPage(overviewPage) end)
+diagnosticsNav.Activated:Connect(function() showPage(diagnosticsPage) end)
+settingsNav.Activated:Connect(function() showPage(settingsPage) end)
+showPage(overviewPage)
+
+-- A subtle top sheen gives cards and controls the layered, polished finish.
+for _, panel in ipairs({statusCard, sessionCard, diagnosticsCard}) do
+    make("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(246, 250, 247))
+        })
+    }, panel)
+end
+for _, actionButton in ipairs({saveButton, selectSessionButton}) do
+    make("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(65, 153, 112)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(37, 112, 78))
+        })
+    }, actionButton)
 end
 
 local connected = false
