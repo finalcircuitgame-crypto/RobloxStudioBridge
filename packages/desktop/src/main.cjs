@@ -134,6 +134,7 @@ async function issuePairingCode(accessToken, deviceId) {
 }
 
 async function stopExistingAgent(pluginToken) {
+  const ownedProcess = agentProcess;
   try {
     await fetch(`http://127.0.0.1:${config.localAgentPort}/shutdown`, {
       method: "POST",
@@ -141,11 +142,32 @@ async function stopExistingAgent(pluginToken) {
       signal: AbortSignal.timeout(1500)
     });
   } catch { /* The old agent may already be stopped. */ }
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 0; attempt < 15; attempt++) {
     if (!(await agentIsHealthy(pluginToken))) break;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
-  agentProcess = null;
+  // If graceful shutdown did not complete, terminate the child owned by this
+  // desktop process instead of leaving a detached agent behind.
+  if (ownedProcess && ownedProcess.exitCode === null) {
+    try { ownedProcess.kill(); } catch {}
+    await Promise.race([
+      new Promise(resolve => ownedProcess.once("exit", resolve)),
+      new Promise(resolve => setTimeout(resolve, 1000))
+    ]);
+  }
+  if (agentProcess === ownedProcess) agentProcess = null;
+}
+
+async function stopAgentForExit() {
+  const secrets = await readSecrets().catch(() => null);
+  const legacy = await readLegacyConfig().catch(() => null);
+  const token = secrets?.pluginToken ?? legacy?.RSB_TOKEN;
+  if (token) {
+    await stopExistingAgent(token);
+  } else if (agentProcess && agentProcess.exitCode === null) {
+    try { agentProcess.kill(); } catch {}
+    agentProcess = null;
+  }
 }
 
 async function getAgentHealth(pluginToken) {
@@ -186,6 +208,7 @@ function startAgent({ pluginToken, bootstrapSecret = "", deviceId, pairingCode, 
     ELECTRON_RUN_AS_NODE: "1",
     RSB_HOST: "127.0.0.1",
     RSB_PORT: String(config.localAgentPort),
+    RSB_PARENT_PID: String(process.pid),
     RSB_TOKEN: pluginToken,
     RSB_PLUGIN_BOOTSTRAP_SECRET: bootstrapSecret,
     ...(relayUrl ? { RSB_RELAY_URL: relayUrl, RSB_DEVICE_ID: deviceId } : {}),
@@ -500,6 +523,16 @@ ipcMain.handle("bridge:get-status", async () => {
   };
 });
 
+ipcMain.handle("bridge:stop-agent", async () => {
+  const secrets = await readSecrets();
+  const legacy = await readLegacyConfig();
+  const pluginToken = secrets?.pluginToken ?? legacy?.RSB_TOKEN;
+  if (!pluginToken) throw new Error("No saved Bridge agent credentials were found.");
+  const wasRunning = await agentIsHealthy(pluginToken);
+  await stopExistingAgent(pluginToken);
+  return { stopped: wasRunning || Boolean(agentProcess === null), message: "The local Bridge agent has been stopped." };
+});
+
 ipcMain.handle("bridge:start-agent-only", async () => {
   const legacy = await readLegacyConfig();
   const managedSecrets = await readSecrets();
@@ -616,6 +649,14 @@ ipcMain.handle("bridge:copy-mcp-url", async () => {
   const url = `${config.relayUrl}/api/mcp`;
   clipboard.writeText(url);
   return { copied: true, url };
+});
+
+let completingQuit = false;
+app.on("before-quit", (event) => {
+  if (completingQuit) return;
+  event.preventDefault();
+  completingQuit = true;
+  void stopAgentForExit().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
