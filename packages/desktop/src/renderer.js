@@ -111,6 +111,12 @@ $("connectStudio").addEventListener("click", () => run($("connectStudio"), async
   message("Studio plugin installed. " + (result.instruction || "Restart Roblox Studio to load it."), true);
 }));
 
+$("startAgentOnly").addEventListener("click", () => run($("startAgentOnly"), async () => {
+  const result = await window.bridge.startAgentOnly();
+  await refresh();
+  message(result.message || "Local agent started.", true);
+}));
+
 $("copyUrl").addEventListener("click", () => run($("copyUrl"), async () => {
   await window.bridge.copyMcpUrl();
   message("MCP address copied to your clipboard.", true);
