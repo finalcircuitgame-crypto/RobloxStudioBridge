@@ -312,13 +312,14 @@ local selectSessionButton = make("TextButton", {
     Text = "USE THIS STUDIO WINDOW",
     Position = UDim2.fromOffset(13, 61),
     Size = UDim2.new(1, -26, 0, 30),
-    BackgroundColor3 = Color3.fromRGB(43, 126, 91),
-    TextColor3 = Color3.new(1, 1, 1),
+    BackgroundColor3 = Color3.fromRGB(235, 244, 238),
+    TextColor3 = Color3.fromRGB(43, 105, 69),
     Font = Enum.Font.GothamBold,
     TextSize = 10,
-    AutoButtonColor = true
+    AutoButtonColor = false
 }, sessionCard) :: TextButton
 round(selectSessionButton, 8)
+outline(selectSessionButton, Color3.fromRGB(215, 231, 219), 0.1)
 
 local diagnosticsCard = card("Diagnostics", 154)
 make("TextLabel", {
@@ -403,10 +404,10 @@ local function makeNavButton(parent: Instance, label: string, order: number): Te
         LayoutOrder = order,
         Size = UDim2.new(1, -12, 0, 36),
         Position = UDim2.fromOffset(6, 0),
-        BackgroundColor3 = Color3.fromRGB(244, 248, 245),
+        BackgroundColor3 = Color3.fromRGB(247, 249, 247),
         BorderSizePixel = 0,
         Text = label,
-        TextColor3 = Color3.fromRGB(48, 75, 58),
+        TextColor3 = Color3.fromRGB(48, 66, 54),
         Font = Enum.Font.GothamSemibold,
         TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -416,7 +417,7 @@ local function makeNavButton(parent: Instance, label: string, order: number): Te
     make("UIPadding", { PaddingLeft = UDim.new(0, 12) }, button)
     round(button, 9)
     button.MouseEnter:Connect(function()
-        TweenService:Create(button, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(229, 241, 233) }):Play()
+        TweenService:Create(button, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(235, 243, 237) }):Play()
     end)
     button.MouseLeave:Connect(function()
         TweenService:Create(button, TweenInfo.new(0.18), { BackgroundColor3 = Color3.fromRGB(244, 248, 245) }):Play()
@@ -424,30 +425,51 @@ local function makeNavButton(parent: Instance, label: string, order: number): Te
     return button
 end
 
+-- Fixed to the dock, so it remains visible on every page.
 local menuButton = make("TextButton", {
     Name = "HamburgerMenu",
-    Position = UDim2.new(1, -42, 0, 5),
-    Size = UDim2.fromOffset(36, 36),
-    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -14, 0, 12),
+    Size = UDim2.fromOffset(38, 38),
+    BackgroundColor3 = Color3.fromRGB(250, 252, 250),
     BorderSizePixel = 0,
-    Text = "☰",
-    TextColor3 = Color3.fromRGB(52, 92, 68),
-    Font = Enum.Font.GothamBold,
-    TextSize = 17,
+    Text = "",
     AutoButtonColor = false,
-    ZIndex = 30
-}, header) :: TextButton
-round(menuButton, 11)
-outline(menuButton, Color3.fromRGB(220, 232, 224), 0)
+    ZIndex = 50
+}, widget) :: TextButton
+round(menuButton, 12)
+outline(menuButton, Color3.fromRGB(218, 228, 220), 0)
+
+-- Use real UI bars instead of a font glyph that can render as a square.
+for index = 1, 3 do
+    local bar = make("Frame", {
+        Name = "Bar" .. tostring(index),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, (index - 2) * 6),
+        Size = UDim2.fromOffset(16, 2),
+        BackgroundColor3 = Color3.fromRGB(53, 91, 67),
+        BorderSizePixel = 0,
+        ZIndex = 52
+    }, menuButton) :: Frame
+    round(bar, 2)
+end
+
+menuButton.MouseEnter:Connect(function()
+    TweenService:Create(menuButton, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(237, 245, 239) }):Play()
+end)
+menuButton.MouseLeave:Connect(function()
+    TweenService:Create(menuButton, TweenInfo.new(0.18), { BackgroundColor3 = Color3.fromRGB(250, 252, 250) }):Play()
+end)
 
 local menuPanel = make("Frame", {
     Name = "NavigationDropdown",
-    Position = UDim2.new(1, -194, 0, 58),
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -14, 0, 58),
     Size = UDim2.fromOffset(184, 166),
     BackgroundColor3 = Color3.fromRGB(255, 255, 255),
     BorderSizePixel = 0,
     Visible = false,
-    ZIndex = 30
+    ZIndex = 48
 }, widget) :: Frame
 round(menuPanel, 14)
 outline(menuPanel, Color3.fromRGB(215, 229, 219), 0)
@@ -513,15 +535,7 @@ for _, panel in ipairs({statusCard, sessionCard, diagnosticsCard}) do
         })
     }, panel)
 end
-for _, actionButton in ipairs({saveButton, selectSessionButton}) do
-    make("UIGradient", {
-        Rotation = 90,
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(65, 153, 112)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(37, 112, 78))
-        })
-    }, actionButton)
-end
+-- Keep action colors solid and restrained for consistent Studio contrast.
 
 local connected = false
 
