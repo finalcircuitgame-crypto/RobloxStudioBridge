@@ -12,6 +12,8 @@ let mainWindow;
 let supabase;
 let agentProcess = null;
 let agentLogs = [];
+let updateCheckInProgress = false;
+const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 const sessionPath = () => path.join(app.getPath("userData"), "auth-session.enc");
 const devicePath = () => path.join(app.getPath("userData"), "device.json");
@@ -335,11 +337,36 @@ async function checkVersionDate() {
   }
 }
 
+async function checkForUpdates(manual = false) {
+  if (!app.isPackaged) {
+    if (manual && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("app:update-status", { message: "Updates are checked in the installed app.", kind: "info" });
+    }
+    return;
+  }
+  if (updateCheckInProgress) return;
+  updateCheckInProgress = true;
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    agentLogs.push("Update check failed: " + detail);
+    agentLogs = agentLogs.slice(-30);
+    if (manual && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("app:update-status", { message: "Could not check for updates: " + detail, kind: "error" });
+    }
+  } finally {
+    updateCheckInProgress = false;
+  }
+}
+
 function installApplicationMenu() {
   const menu = Menu.buildFromTemplate([
     {
       label: "Help",
       submenu: [
+        { label: "Check for Updates", click: () => { void checkForUpdates(true); } },
+        { type: "separator" },
         { label: "Check Version Date", click: () => { void checkVersionDate(); } }
       ]
     }
@@ -382,13 +409,29 @@ app.whenReady().then(async () => {
   if (app.isPackaged) {
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on("checking-for-update", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("app:update-status", { message: "Checking for updates…", kind: "info" });
+      }
+    });
     autoUpdater.on("error", error => {
       agentLogs.push(`Updater error: ${error.message}`);
       agentLogs = agentLogs.slice(-30);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("app:update-status", { message: "Update check failed: " + error.message, kind: "error" });
+      }
+    });
+    autoUpdater.on("update-not-available", info => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("app:update-status", { message: `You're up to date (v${info.version}).`, kind: "success" });
+      }
     });
     autoUpdater.on("update-available", info => {
       agentLogs.push(`Update ${info.version} found; downloading in the background.`);
       agentLogs = agentLogs.slice(-30);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("app:update-status", { message: `Update v${info.version} found. Downloading in the background…`, kind: "success" });
+      }
     });
     autoUpdater.on("update-downloaded", async info => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -403,12 +446,9 @@ app.whenReady().then(async () => {
       });
       if (choice.response === 0) autoUpdater.quitAndInstall();
     });
-    setTimeout(() => {
-      autoUpdater.checkForUpdates().catch(error => {
-        agentLogs.push(`Update check failed: ${error.message}`);
-        agentLogs = agentLogs.slice(-30);
-      });
-    }, 8000);
+    // Check shortly after launch, then keep checking while the app remains open.
+    setTimeout(() => { void checkForUpdates(false); }, 7000);
+    setInterval(() => { void checkForUpdates(false); }, UPDATE_CHECK_INTERVAL_MS);
   }
 });
 
