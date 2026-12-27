@@ -326,11 +326,11 @@ function installApplicationMenu() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 760,
-    height: 660,
-    minWidth: 680,
-    minHeight: 580,
-    backgroundColor: "#10131b",
+    width: 940,
+    height: 700,
+    minWidth: 720,
+    minHeight: 610,
+    backgroundColor: "#f5f7f6",
     title: "Roblox Studio Bridge",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
