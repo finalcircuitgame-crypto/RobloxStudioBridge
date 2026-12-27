@@ -42,6 +42,11 @@ async function refresh() {
   if (status.signedIn) {
     $("accountEmail").textContent = status.email || "Signed in";
     $("accountAvatar").textContent = (status.email || "U").slice(0, 1).toUpperCase();
+    $("dashboardAccount").textContent = status.email || "Bridge account connected";
+    $("dashboardAccountHint").textContent = "This PC is paired to your account";
+  } else {
+    $("dashboardAccount").textContent = "Account not connected";
+    $("dashboardAccountHint").textContent = "Sign in to pair this PC";
   }
 
   const studioReady = Boolean(status.agentHealthy && status.pluginInstalled && status.relayState === "connected");
@@ -61,6 +66,7 @@ async function refresh() {
       : "Connect your Roblox Studio plugin and local agent in one step. Your projects stay on your PC.";
   $("connectStudio").textContent = studioReady ? "Reinstall / refresh Studio plugin" : "Connect Roblox Studio";
   $("stopAgent").classList.toggle("hidden", !status.agentHealthy);
+  $("stopAgentSettings").classList.toggle("hidden", !status.agentHealthy);
   $("deviceLabel").textContent = "This PC · " + (status.deviceId ? status.deviceId.slice(0, 8) : "Local agent");
 
   $("studioStatus").textContent = [
@@ -133,6 +139,10 @@ $("openChatGPT").addEventListener("click", () => run($("openChatGPT"), async () 
   await window.bridge.connectChatGPT();
   message("ChatGPT opened. Add the MCP address and approve the connection.", true);
 }));
+$("openChatGPTSetup").addEventListener("click", () => run($("openChatGPTSetup"), async () => {
+  await window.bridge.connectChatGPT();
+  message("ChatGPT opened. Add the MCP address and approve the connection.", true);
+}));
 
 $("importLegacy").addEventListener("click", () => run($("importLegacy"), async () => {
   const result = await window.bridge.importLegacy();
@@ -163,3 +173,51 @@ window.bridge.onUpdateStatus((status) => {
     $("versionLabel").textContent = "UPDATE AVAILABLE";
   }
 });
+
+
+// Fluid workspace navigation and compact hamburger menu.
+const pages = {
+  dashboard: { node: $("pageDashboard"), title: "Your workspace.<br>All in sync.", copy: "A calm little control center for Roblox Studio and ChatGPT.", nav: $("navDashboard") },
+  setup: { node: $("pageSetup"), title: "Everything connected.", copy: "Manage your Bridge account and ChatGPT connection.", nav: $("navSetup") },
+  settings: { node: $("pageSettings"), title: "Your controls.<br>Right where you need them.", copy: "Local agent, diagnostics, and application maintenance.", nav: $("navSettings") }
+};
+let activePage = "dashboard";
+function navigate(page) {
+  if (!pages[page]) return;
+  activePage = page;
+  for (const [key, value] of Object.entries(pages)) {
+    value.node.classList.toggle("hidden", key !== page);
+    value.nav.classList.toggle("active", key === page);
+  }
+  $("welcomeTitle").innerHTML = pages[page].title;
+  $("welcomeCopy").textContent = pages[page].copy;
+  $("navMenu").classList.add("hidden");
+  $("menuButton").setAttribute("aria-expanded", "false");
+}
+function toggleMenu(force) {
+  const open = typeof force === "boolean" ? force : $("navMenu").classList.contains("hidden");
+  $("navMenu").classList.toggle("hidden", !open);
+  $("menuButton").setAttribute("aria-expanded", String(open));
+}
+$("menuButton").addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleMenu();
+});
+$("navMenu").addEventListener("click", (event) => event.stopPropagation());
+document.addEventListener("click", () => toggleMenu(false));
+$("navDashboard").addEventListener("click", () => navigate("dashboard"));
+$("navSetup").addEventListener("click", () => navigate("setup"));
+$("navSettings").addEventListener("click", () => navigate("settings"));
+$("goSetup").addEventListener("click", () => navigate("setup"));
+$("menuCheckUpdates").addEventListener("click", () => {
+  navigate("settings");
+  run($("checkUpdates"), async () => {
+    await window.bridge.checkForUpdates();
+    message("Checking GitHub for a newer Bridge release…", true);
+  });
+});
+$("stopAgentSettings").addEventListener("click", () => run($("stopAgentSettings"), async () => {
+  const result = await window.bridge.stopAgent();
+  await refresh();
+  message(result.message || "Local agent stopped.", true);
+}));
