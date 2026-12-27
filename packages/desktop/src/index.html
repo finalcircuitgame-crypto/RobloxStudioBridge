@@ -3,75 +3,205 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>Roblox Studio Bridge</title>
   <style>
-    :root { color-scheme: dark; font-family: Inter, "Segoe UI", sans-serif; background:#10131b; color:#e9edf6; }
+    :root {
+      color-scheme: light;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #202a35;
+      background: #f4f6f5;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --ink:#202a35; --muted:#74808a; --line:#e5eae7; --paper:#fff;
+      --green:#28765e; --green-dark:#205e4b; --green-soft:#eaf4ef;
+      --blue:#4774a5; --blue-soft:#edf3f9; --amber:#9a6a2f; --amber-soft:#fbf3e7;
+      --shadow:0 18px 48px rgba(35,55,46,.08);
+    }
     * { box-sizing:border-box; }
-    body { margin:0; padding:34px; background:radial-gradient(circle at 85% 0%,#202d4a 0,transparent 38%),#10131b; }
-    main { max-width:650px; margin:0 auto; }
-    .brand { color:#8faef5; font-size:11px; font-weight:800; letter-spacing:.18em; }
-    h1 { font-size:30px; margin:12px 0 6px; }
-    .sub { color:#aab5c9; line-height:1.5; margin:0 0 26px; }
-    .panel { background:#191f2b; border:1px solid #30394b; border-radius:16px; padding:22px; margin:16px 0; }
-    h2 { font-size:15px; margin:0 0 14px; }
-    label { display:block; font-size:12px; color:#aebbd1; margin:12px 0 6px; }
-    input { width:100%; padding:12px 13px; border-radius:9px; border:1px solid #39465c; background:#111722; color:#f4f6fb; outline:none; }
-    input:focus { border-color:#7799e8; }
-    button { border:0; border-radius:9px; padding:11px 15px; color:white; background:#5278d5; font-weight:700; cursor:pointer; margin:8px 8px 0 0; }
-    button.secondary { background:#303b50; }
-    button:disabled { opacity:.5; cursor:wait; }
-    .row { display:flex; flex-wrap:wrap; gap:8px; }
-    .status { font-size:13px; color:#9eabc1; line-height:1.5; white-space:pre-wrap; }
-    .good { color:#8ee0b2; }
-    .warn { color:#f0c47d; }
-    .url { font-family:Consolas,monospace; word-break:break-all; color:#c4d3f6; font-size:12px; }
-    .small { font-size:11px; color:#7f8ca3; line-height:1.5; }
-    #message { min-height:20px; margin-top:10px; color:#f0c47d; font-size:12px; }
+    body {
+      margin:0; min-height:100vh; padding:24px;
+      background:radial-gradient(ellipse at 12% 0%, #e7f1eb 0, transparent 34%),
+                 radial-gradient(ellipse at 100% 100%, #edf1f7 0, transparent 38%), #f5f7f6;
+    }
+    button,input { font:inherit; }
+    button { cursor:pointer; transition:transform .18s ease, background .18s ease, box-shadow .18s ease; }
+    button:active:not(:disabled) { transform:translateY(1px); }
+    button:focus-visible,input:focus-visible { outline:3px solid rgba(71,116,165,.24); outline-offset:2px; }
+    .shell { width:min(100%, 930px); margin:0 auto; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:2px 2px 22px; }
+    .brand { display:flex; align-items:center; gap:11px; }
+    .brand-mark {
+      width:38px; height:38px; display:grid; place-items:center; border-radius:12px;
+      color:#fff; background:linear-gradient(145deg,#39866b,#286b55);
+      box-shadow:0 5px 14px rgba(40,118,94,.2);
+    }
+    .brand-mark svg { width:21px; height:21px; }
+    .brand-name { font-size:14px; font-weight:750; letter-spacing:-.02em; }
+    .brand-caption { margin-top:2px; color:var(--muted); font-size:11px; }
+    .version { color:#84908a; font-size:11px; font-weight:650; letter-spacing:.04em; }
+    .welcome { margin:0 2px 18px; display:flex; align-items:flex-end; justify-content:space-between; gap:20px; }
+    h1 { margin:0; font-size:27px; line-height:1.12; letter-spacing:-.045em; font-weight:760; }
+    .welcome p { margin:7px 0 0; color:var(--muted); font-size:13px; }
+    .overall { display:flex; align-items:center; gap:8px; white-space:nowrap; padding:8px 11px; border:1px solid var(--line); background:rgba(255,255,255,.78); border-radius:999px; color:#64716b; font-size:11px; font-weight:650; }
+    .dot { width:7px; height:7px; border-radius:50%; background:#aab4ae; box-shadow:0 0 0 3px #eef1ef; }
+    .dot.good { background:#3c9a73; box-shadow:0 0 0 3px #e5f3eb; }
+    .dot.warn { background:#c38b42; box-shadow:0 0 0 3px #fbf1e2; }
+    .layout { display:grid; grid-template-columns:1.08fr .92fr; gap:14px; align-items:stretch; }
+    .card { min-width:0; background:rgba(255,255,255,.94); border:1px solid rgba(224,231,226,.95); border-radius:19px; box-shadow:var(--shadow); }
+    .main-card { padding:21px; display:flex; flex-direction:column; }
+    .eyebrow { color:#829087; font-size:10px; font-weight:800; letter-spacing:.13em; text-transform:uppercase; }
+    .connection-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .state-pill { display:flex; align-items:center; gap:7px; border-radius:999px; background:#f1f4f2; color:#66736c; padding:6px 9px; font-size:10px; font-weight:700; }
+    .state-pill .dot { width:6px; height:6px; box-shadow:none; }
+    .hero-icon { width:62px; height:62px; margin:25px 0 16px; display:grid; place-items:center; border-radius:19px; background:linear-gradient(145deg,#edf5f0,#e4f0e9); color:var(--green); }
+    .hero-icon svg { width:31px; height:31px; }
+    h2 { margin:0; font-size:20px; letter-spacing:-.035em; }
+    .hero-copy { max-width:380px; margin:7px 0 20px; color:var(--muted); font-size:12px; line-height:1.55; }
+    .primary {
+      width:100%; border:0; border-radius:11px; padding:13px 16px; color:white;
+      background:var(--green); font-size:12px; font-weight:750;
+      box-shadow:0 6px 14px rgba(40,118,94,.16);
+    }
+    .primary:hover:not(:disabled) { background:var(--green-dark); box-shadow:0 8px 18px rgba(40,118,94,.22); }
+    button:disabled { opacity:.58; cursor:wait; }
+    .secondary { border:1px solid var(--line); background:#fff; color:#52615a; border-radius:9px; padding:9px 11px; font-size:11px; font-weight:700; }
+    .secondary:hover:not(:disabled) { background:#f7faf8; border-color:#d5e1da; }
+    .subtle { border:0; background:transparent; color:#718078; padding:7px 4px; font-size:10px; font-weight:650; }
+    .subtle:hover { color:var(--green); }
+    .hero-foot { margin-top:auto; padding-top:17px; display:flex; align-items:center; justify-content:space-between; gap:10px; color:#89948e; font-size:10px; }
+    .side { display:grid; grid-template-rows:1fr 1fr; gap:14px; }
+    .side-card { padding:18px; }
+    .card-title { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:13px; }
+    .card-title h3 { margin:0; font-size:13px; letter-spacing:-.015em; }
+    .step { width:23px; height:23px; display:grid; place-items:center; border-radius:8px; background:#f0f4f1; color:#688176; font-size:10px; font-weight:800; }
+    .account-state { margin:0 0 12px; color:var(--muted); font-size:11px; }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    input { width:100%; min-width:0; border:1px solid #e2e8e4; background:#fbfcfb; border-radius:9px; padding:10px 11px; color:var(--ink); font-size:11px; outline:none; }
+    input:focus { border-color:#9bbbab; background:#fff; }
+    input::placeholder { color:#a2ada6; }
+    .account-actions { display:flex; align-items:center; gap:8px; margin-top:9px; }
+    .account-actions button { flex:0 0 auto; }
+    .account-actions .secondary { padding:9px 12px; }
+    .account-actions .subtle { margin-left:auto; }
+    .signed-in { display:flex; align-items:center; gap:9px; min-width:0; padding:10px 11px; border-radius:10px; background:#f1f7f3; }
+    .avatar { width:27px; height:27px; display:grid; place-items:center; border-radius:9px; background:#dceee3; color:var(--green); font-size:11px; font-weight:800; flex:none; }
+    .signed-email { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:700; }
+    .signed-label { margin-top:2px; color:#7b8c82; font-size:10px; }
+    .chat-row { display:flex; align-items:center; gap:11px; }
+    .chat-icon { flex:none; width:37px; height:37px; display:grid; place-items:center; border-radius:12px; background:#edf2f7; color:#4c6f92; }
+    .chat-icon svg { width:19px; height:19px; }
+    .chat-copy { min-width:0; flex:1; }
+    .chat-copy strong { display:block; font-size:12px; }
+    .chat-copy span { display:block; margin-top:3px; color:var(--muted); font-size:10px; line-height:1.35; }
+    .mcp-line { display:flex; align-items:center; gap:7px; margin-top:13px; padding:8px 9px; border:1px solid #e9eeeb; border-radius:9px; background:#fafcfb; }
+    .mcp-url { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#77847d; font-family:ui-monospace,Consolas,monospace; font-size:9px; }
+    .copy { flex:none; border:0; background:transparent; color:var(--green); font-size:10px; font-weight:750; padding:3px; }
+    .chat-actions { display:flex; align-items:center; justify-content:space-between; margin-top:8px; }
+    .chat-actions .secondary { padding:7px 10px; }
+    .footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:14px 3px 0; color:#929d96; font-size:10px; }
+    .footer-links { display:flex; align-items:center; gap:13px; }
+    .footer button { color:#7b8981; }
+    .details { margin-top:10px; border-top:1px solid #edf0ee; padding-top:9px; }
+    .details summary { cursor:pointer; list-style:none; color:#829087; font-size:10px; font-weight:700; }
+    .details summary::-webkit-details-marker { display:none; }
+    .details summary:after { content:"＋"; float:right; color:#87948c; }
+    .details[open] summary:after { content:"−"; }
+    .detail-body { padding-top:8px; color:#7d8982; font-size:10px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+    #message { position:fixed; left:50%; bottom:20px; z-index:5; transform:translate(-50%,12px); opacity:0; pointer-events:none; max-width:min(90vw,540px); padding:10px 15px; border:1px solid #dce7df; border-radius:11px; background:#fff; color:#52635a; box-shadow:0 10px 30px rgba(32,55,43,.13); font-size:11px; transition:opacity .2s ease,transform .2s ease; }
+    #message.show { opacity:1; transform:translate(-50%,0); }
+    #message.error { border-color:#f0d9c7; color:#94633d; }
+    .hidden { display:none !important; }
+    @media (max-width:760px) {
+      body { padding:17px; }
+      .layout { grid-template-columns:1fr; }
+      .side { grid-template-columns:1fr 1fr; grid-template-rows:auto; }
+      .main-card { min-height:340px; }
+    }
+    @media (max-width:540px) {
+      body { padding:13px; }
+      .welcome { align-items:flex-start; flex-direction:column; gap:10px; }
+      .side { grid-template-columns:1fr; }
+      .fields { grid-template-columns:1fr; }
+      .footer { align-items:flex-start; flex-direction:column; }
+    }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; animation:none !important; } }
   </style>
 </head>
 <body>
-<main>
-  <h1>Roblox Studio Bridge</h1>
-  <p class="sub">Connect your own Roblox Studio installation to ChatGPT. No Git, Node.js, npm, or manual environment setup required.</p>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M5 7.5h8.5a3 3 0 0 1 0 6H11a3 3 0 0 0 0 6h8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="m15.5 4 4 3.5-4 3.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div><div class="brand-name">Roblox Studio Bridge</div><div class="brand-caption">Your Studio, connected.</div></div>
+      </div>
+      <div class="version" id="versionLabel">DESKTOP APP</div>
+    </header>
 
-  <section class="panel">
-    <h2>1 · Your account</h2>
-    <label for="email">Email</label>
-    <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
-    <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="current-password" placeholder="Your password">
-    <div class="row">
-      <button id="signIn">Sign in</button>
-      <button id="signUp" class="secondary">Create account</button>
-      <button id="signOut" class="secondary">Sign out</button>
+    <section class="welcome">
+      <div><h1>Everything connected.<br>Nothing complicated.</h1><p>Your workspace for linking Roblox Studio with ChatGPT.</p></div>
+      <div class="overall"><span class="dot" id="overallDot"></span><span id="overallText">Checking connection</span></div>
+    </section>
+
+    <div class="layout">
+      <section class="card main-card">
+        <div class="connection-head"><span class="eyebrow">Studio connection</span><span class="state-pill"><span class="dot" id="studioDot"></span><span id="studioState">Not connected</span></span></div>
+        <div class="hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><rect x="4" y="5" width="24" height="17" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M11 27h10M16 22v5M10 12l3 3-3 3M16 18h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h2 id="heroTitle">Bring Studio online.</h2>
+        <p class="hero-copy" id="heroCopy">Connect your Roblox Studio plugin and local agent in one step. Your projects stay on your PC.</p>
+        <button class="primary" id="connectStudio">Connect Roblox Studio</button>
+        <div class="hero-foot"><span id="deviceLabel">This PC · Local agent</span><span>Private by design</span></div>
+        <details class="details">
+          <summary>Connection details</summary>
+          <div class="detail-body" id="studioStatus">Checking your setup…</div>
+        </details>
+      </section>
+
+      <div class="side">
+        <section class="card side-card">
+          <div class="card-title"><h3>Your Bridge account</h3><span class="step">01</span></div>
+          <div id="signedOutView">
+            <p class="account-state" id="accountHint">Sign in to pair this PC with your Bridge account.</p>
+            <div class="fields">
+              <input id="email" type="email" autocomplete="email" placeholder="Email address" aria-label="Email address">
+              <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+            </div>
+            <div class="account-actions">
+              <button class="secondary" id="signIn">Sign in</button>
+              <button class="subtle" id="createAccountMode">Create account</button>
+            </div>
+          </div>
+          <div id="signedInView" class="hidden">
+            <div class="signed-in"><div class="avatar" id="accountAvatar">U</div><div style="min-width:0"><div class="signed-email" id="accountEmail"></div><div class="signed-label">Bridge account connected</div></div></div>
+            <div class="account-actions"><button class="subtle" id="signOut">Sign out</button></div>
+          </div>
+        </section>
+
+        <section class="card side-card">
+          <div class="card-title"><h3>Connect ChatGPT</h3><span class="step">02</span></div>
+          <div class="chat-row">
+            <div class="chat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.2a4.3 4.3 0 0 0-4.1 3 4.2 4.2 0 0 0-3.1 6.7 4.3 4.3 0 0 0 2.1 6.5 4.3 4.3 0 0 0 7.3 1.4 4.3 4.3 0 0 0 6.2-4.8 4.3 4.3 0 0 0-.8-7.1A4.3 4.3 0 0 0 12 3.2Z" stroke="currentColor" stroke-width="1.5"/><path d="m8 8 8 8m-8 0 8-8m-4-4v16" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+            <div class="chat-copy"><strong>One last connection</strong><span>Add Bridge to ChatGPT, then approve access in your browser.</span></div>
+          </div>
+          <div class="mcp-line"><span class="mcp-url" id="mcpUrl">https://robloxstudiobridge.finalcircuit-game.workers.dev/api/mcp</span><button class="copy" id="copyUrl">Copy</button></div>
+          <div class="chat-actions"><span class="account-state" style="margin:0">MCP server address</span><button class="secondary" id="openChatGPT">Open ChatGPT ↗</button></div>
+        </section>
+      </div>
     </div>
-    <div id="accountStatus" class="status">Not signed in.</div>
-  </section>
 
-  <section class="panel">
-    <h2>2 · Connect Roblox Studio</h2>
-    <p class="status">The app installs the plugin, creates your device credentials, pairs your account, and starts the local agent. The agent only listens on this PC.</p>
-    <button id="connectStudio">Install and connect automatically</button>
-    <button id="startAgentOnly" class="secondary">Start local agent only</button>
-    <div class="small">Starts the bundled local agent and pairs it with your account. It does not install, replace, or modify the Roblox Studio plugin.</div>
-    <button id="importLegacy" class="secondary">Use my existing setup (.env)</button>
-    <div class="small">Already running the older Bridge? Import its existing .env file instead. This mode reuses your local token and does not replace your Studio plugin.</div>
-    <div id="studioStatus" class="status">Not connected yet.</div>
-  </section>
-
-  <section class="panel">
-    <h2>3 · Connect ChatGPT</h2>
-    <p class="status">Add this MCP server in ChatGPT, then approve the OAuth consent screen in your browser.</p>
-    <div class="url" id="mcpUrl">https://robloxstudiobridge.finalcircuit-game.workers.dev/api/mcp</div>
-    <div class="row">
-      <button id="copyUrl" class="secondary">Copy MCP URL</button>
-      <button id="openChatGPT">Open ChatGPT</button>
-    </div>
-    <p class="small">ChatGPT's OAuth approval is intentionally explicit. This app cannot approve access on your behalf.</p>
-  </section>
-
+    <footer class="footer">
+      <span>Roblox Studio Bridge <span aria-hidden="true">·</span> Made for your workflow</span>
+      <div class="footer-links">
+        <button class="subtle" id="importLegacy">Import existing setup</button>
+        <button class="subtle" id="refreshStatus">Refresh status</button>
+      </div>
+    </footer>
+  </main>
   <div id="message" role="status" aria-live="polite"></div>
-</main>
-<script src="./renderer.js"></script>
+  <script src="./renderer.js"></script>
 </body>
 </html>
