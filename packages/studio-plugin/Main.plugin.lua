@@ -11,6 +11,7 @@ local StudioTestService = game:GetService("StudioTestService")
 local Selection = game:GetService("Selection")
 local Stats = game:GetService("Stats")
 local Workspace = game:GetService("Workspace")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local BASE_URL = "http://localhost:32145"
 local POLL_INTERVAL = 0.6
@@ -20,6 +21,31 @@ local MAX_SCRIPT_BYTES = 200000
 local HEARTBEAT_INTERVAL = 4
 -- Replaced by the Windows installer in the user's local plugin copy.
 local BOOTSTRAP_SECRET = "__RSB_BOOTSTRAP_SECRET__"
+
+-- game.Name is often the generic place name ("Place1"), while Studio's
+-- title bar shows the published place asset name. Resolve that display name
+-- from Roblox and keep game.Name only as a safe offline/unsaved fallback.
+local cachedPlaceDisplayName: string? = nil
+local function getPlaceDisplayName(): string
+    if cachedPlaceDisplayName and cachedPlaceDisplayName ~= "" then
+        return cachedPlaceDisplayName
+    end
+
+    local fallback = game.Name
+    if game.PlaceId <= 0 then
+        return fallback
+    end
+
+    local ok, info = pcall(function()
+        return MarketplaceService:GetProductInfo(game.PlaceId)
+    end)
+    if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
+        cachedPlaceDisplayName = info.Name
+        return info.Name
+    end
+
+    return fallback
+end
 
 local function loadInitialToken(): string
     local saved = tostring(plugin:GetSetting("RSB_TOKEN") or "")
@@ -715,7 +741,7 @@ local function handle(requestData: any): any
         return {
             studioId = studioId,
             placeId = game.PlaceId,
-            placeName = game.Name,
+            placeName = getPlaceDisplayName(),
             jobId = game.JobId,
             isStudio = RunService:IsStudio(),
             connectedAt = os.time()
@@ -1210,7 +1236,7 @@ local function sendHello()
     return request("POST", "/v1/plugin/hello", {
         studioId = studioId,
         placeId = game.PlaceId,
-        placeName = game.Name,
+        placeName = getPlaceDisplayName(),
         jobId = game.JobId
     })
 end
@@ -1232,7 +1258,7 @@ end)
 local function updateSessionDetails(health: any)
     local count = tonumber(health and health.studioSessions) or 0
     if count > 0 then
-        sessionLabel.Text = string.format("%s  ·  Place %d  ·  %d session(s)  ·  %s", game.Name, game.PlaceId, count, string.sub(studioId, 1, 8))
+        sessionLabel.Text = string.format("%s  ·  Place %d  ·  %d session(s)  ·  %s", getPlaceDisplayName(), game.PlaceId, count, string.sub(studioId, 1, 8))
         setStatus("STUDIO SESSION ONLINE", true, "Agent heartbeat and Studio registration are both healthy.")
     else
         sessionLabel.Text = "Session not registered with the local agent."
