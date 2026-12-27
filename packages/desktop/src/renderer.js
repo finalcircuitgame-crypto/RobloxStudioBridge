@@ -1,71 +1,137 @@
 const $ = (id) => document.getElementById(id);
-const message = (text, good = false) => {
-  $("message").textContent = text;
-  $("message").className = good ? "good" : "";
-};
-const run = async (button, action) => {
-  button.disabled = true;
+let createMode = false;
+let toastTimer;
+let lastStatus = null;
+
+function message(text, good = false) {
+  const node = $("message");
+  node.textContent = text;
+  node.className = good ? "show" : "show error";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.className = ""; }, 3800);
+}
+
+async function run(button, action) {
+  if (button) button.disabled = true;
   try { await action(); }
   catch (error) { message(error.message || String(error)); }
-  finally { button.disabled = false; }
-};
+  finally { if (button) button.disabled = false; }
+}
+
+function setDot(id, state) {
+  const node = $(id);
+  node.className = "dot" + (state === "good" ? " good" : state === "warn" ? " warn" : "");
+}
+
+function setCreateMode(enabled) {
+  createMode = enabled;
+  $("signIn").textContent = enabled ? "Create account" : "Sign in";
+  $("createAccountMode").textContent = enabled ? "Back to sign in" : "Create account";
+  $("accountHint").textContent = enabled
+    ? "Create your Bridge account to pair this PC."
+    : "Sign in to pair this PC with your Bridge account.";
+  $("password").autocomplete = enabled ? "new-password" : "current-password";
+}
+
 async function refresh() {
   const status = await window.bridge.getStatus();
-  $("accountStatus").textContent = status.signedIn ? `Signed in as ${status.email}` : "Not signed in.";
-  $("accountStatus").className = status.signedIn ? "status good" : "status";
+  lastStatus = status;
+
+  $("signedOutView").classList.toggle("hidden", status.signedIn);
+  $("signedInView").classList.toggle("hidden", !status.signedIn);
+  if (status.signedIn) {
+    $("accountEmail").textContent = status.email || "Signed in";
+    $("accountAvatar").textContent = (status.email || "U").slice(0, 1).toUpperCase();
+  }
+
+  const studioReady = Boolean(status.agentHealthy && status.pluginInstalled && status.relayState === "connected");
+  const signedIn = Boolean(status.signedIn);
+  const stateText = studioReady ? "Connected" : status.agentHealthy ? "Agent running" : status.pluginInstalled ? "Plugin installed" : "Not connected";
+  $("studioState").textContent = stateText;
+  setDot("studioDot", studioReady ? "good" : status.agentHealthy || status.pluginInstalled ? "warn" : "idle");
+
+  $("overallText").textContent = studioReady ? "Bridge is ready" : signedIn ? "Ready to set up" : "Account needed";
+  setDot("overallDot", studioReady ? "good" : signedIn ? "warn" : "idle");
+
+  $("heroTitle").textContent = studioReady ? "You're all connected." : status.agentHealthy ? "One step from ready." : "Bring Studio online.";
+  $("heroCopy").textContent = studioReady
+    ? "Your local agent and Studio plugin are connected. Open Roblox Studio and start building."
+    : status.agentHealthy
+      ? "Your local agent is running. Install or refresh the Studio plugin to finish connecting."
+      : "Connect your Roblox Studio plugin and local agent in one step. Your projects stay on your PC.";
+  $("connectStudio").textContent = studioReady ? "Reinstall / refresh Studio plugin" : "Connect Roblox Studio";
+  $("deviceLabel").textContent = "This PC · " + (status.deviceId ? status.deviceId.slice(0, 8) : "Local agent");
+
   $("studioStatus").textContent = [
-    `Setup: ${status.setupMode || "not configured"}`,
-    `Device: ${status.deviceId}`,
-    `Local agent: ${status.agentHealthy ? "running" : "not running"}`,
-    `Cloud relay: ${status.relayState || "unknown"}`,
-    ...(status.relayError ? [`Relay error: ${status.relayError}`] : []),
-    `Studio plugin: ${status.pluginInstalled ? "installed" : "not installed"}`,
-    ...status.agentLogs
+    "Setup: " + (status.setupMode || "not configured"),
+    "Device: " + (status.deviceId || "not assigned"),
+    "Local agent: " + (status.agentHealthy ? "running" : "not running"),
+    "Cloud relay: " + (status.relayState || "unknown"),
+    ...(status.relayError ? ["Relay message: " + status.relayError] : []),
+    "Studio plugin: " + (status.pluginInstalled ? "installed" : "not installed"),
+    ...(status.agentLogs || [])
   ].join("\n");
 }
+
 $("signIn").addEventListener("click", () => run($("signIn"), async () => {
-  const result = await window.bridge.signIn($("email").value, $("password").value);
-  await refresh().catch(() => {});
-  message(`Signed in as ${result.email}.`, true);
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!email || !password) throw new Error("Enter your email and password first.");
+  if (createMode) {
+    const result = await window.bridge.signUp(email, password);
+    await refresh();
+    if (result.confirmationRequired) {
+      message("Check your email to confirm your account, then sign in.", true);
+      setCreateMode(false);
+    } else {
+      message(result.alreadyExisted ? "That account already existed. You're signed in." : "Account created. You're signed in.", true);
+    }
+  } else {
+    const result = await window.bridge.signIn(email, password);
+    $("password").value = "";
+    await refresh();
+    message("Welcome back" + (result.email ? ", " + result.email : "") + ".", true);
+  }
 }));
-$("signUp").addEventListener("click", () => run($("signUp"), async () => {
-  const result = await window.bridge.signUp($("email").value, $("password").value);
-  await refresh().catch(() => {});
-  const status = result.alreadyExisted
-    ? "This account already existed. Signed you in."
-    : result.confirmationRequired
-      ? "Account request received. Check your email to confirm it, then sign in."
-      : "Account created and signed in.";
-  message(status, true);
-}));
+
+$("createAccountMode").addEventListener("click", () => setCreateMode(!createMode));
+
 $("signOut").addEventListener("click", () => run($("signOut"), async () => {
   await window.bridge.signOut();
+  await refresh();
   message("Signed out.", true);
-  await refresh();
 }));
-$("startAgentOnly").addEventListener("click", () => run($("startAgentOnly"), async () => {
-  const result = await window.bridge.startAgentOnly();
-  message(result.message, true);
-  await refresh();
-}));
+
 $("connectStudio").addEventListener("click", () => run($("connectStudio"), async () => {
+  if (!lastStatus?.signedIn && lastStatus?.setupMode !== "legacy-imported") {
+    throw new Error("Sign in to your Bridge account first.");
+  }
   const result = await window.bridge.connectStudio();
-  message(`Setup complete. Plugin installed at ${result.pluginPath}. ${result.instruction}`, true);
   await refresh();
+  message("Studio plugin installed. " + (result.instruction || "Restart Roblox Studio to load it."), true);
 }));
+
+$("copyUrl").addEventListener("click", () => run($("copyUrl"), async () => {
+  await window.bridge.copyMcpUrl();
+  message("MCP address copied to your clipboard.", true);
+}));
+
+$("openChatGPT").addEventListener("click", () => run($("openChatGPT"), async () => {
+  await window.bridge.connectChatGPT();
+  message("ChatGPT opened. Add the MCP address and approve the connection.", true);
+}));
+
 $("importLegacy").addEventListener("click", () => run($("importLegacy"), async () => {
   const result = await window.bridge.importLegacy();
   if (result.canceled) return;
-  message(result.message, true);
   await refresh();
+  message(result.message, true);
 }));
-$("copyUrl").addEventListener("click", () => run($("copyUrl"), async () => {
-  await window.bridge.copyMcpUrl();
-  message("MCP URL copied.", true);
+
+$("refreshStatus").addEventListener("click", () => run($("refreshStatus"), async () => {
+  await refresh();
+  message("Status refreshed.", true);
 }));
-$("openChatGPT").addEventListener("click", () => run($("openChatGPT"), async () => {
-  await window.bridge.connectChatGPT();
-  message("ChatGPT opened. Add the copied MCP URL and complete OAuth approval.", true);
-}));
+
 refresh().catch(error => message(error.message));
-setInterval(() => refresh().catch(() => {}), 5000);
+setInterval(() => refresh().catch(() => {}), 7000);
