@@ -1189,6 +1189,22 @@ async function processRemoteJob(job: BridgeRequest): Promise<void> {
       await wait(250);
     }
     console.error(`Relay request ${job.id} expired before Studio returned a result.`);
+    // Expired in_progress rows are reclaimable by the relay. Explicitly mark
+    // this attempt failed or the same stale Studio command will be dispatched
+    // again on every poll after its lease expires.
+    try {
+      const expired = await remoteAgentRequest("/api/v1/agent/result", {
+        id: job.id,
+        ok: false,
+        error: "Studio did not finish the command before its relay deadline. The command was stopped; retry it after Studio is responsive."
+      });
+      if (!expired.ok) {
+        console.error(`Could not report timed-out relay request ${job.id}: HTTP ${expired.status}.`);
+      }
+    } catch (reportError) {
+      console.error(`Could not report timed-out relay request ${job.id}:`,
+        reportError instanceof Error ? reportError.message : reportError);
+    }
   } catch (error) {
     console.error(`Relay job ${job.id} failed:`, error instanceof Error ? error.message : error);
   } finally {
