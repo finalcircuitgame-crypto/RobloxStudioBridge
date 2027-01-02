@@ -303,7 +303,7 @@ export async function handleMcp(request:Request,env:Env):Promise<Response>{
  const body:any=await request.clone().json().catch(()=>({}));
  const clientInfo=body.params?.clientInfo??body.params?.client_info??null;
  const context:RequestContext={userId,requestId,userAgent:request.headers.get("user-agent"),origin:request.headers.get("origin"),host,mcpMethod:typeof body.method==="string"?body.method:null,clientName:typeof clientInfo?.name==="string"?clientInfo.name:null,clientVersion:typeof clientInfo?.version==="string"?clientInfo.version:null};
- const server=new McpServer({name:"roblox-studio-bridge",version:"0.4.1"});
+ const server=new McpServer({name:"roblox-studio-bridge",version:"0.4.2"});
  registerTools(server,context,env);
  const transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true,enableDnsRebindingProtection:true,allowedHosts:allowed});
  try{
