@@ -27,8 +27,37 @@ jobs:
       - name: Build local agent
         run: npm run build:agent
 
-      - name: Build and publish Windows installer
+      # Build everything locally first. electron-builder's GitHub publisher
+      # creates/publishes the release before every asset has finished uploading.
+      # That exposes latest.yml while its referenced installer still returns 404.
+      - name: Build Windows installer
         working-directory: packages/desktop
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Publish complete release atomically
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = Get-Content "packages/desktop/package.json" -Raw | ConvertFrom-Json
+          $version = [string]$package.version
+          $tag = "v$version"
+          $releaseDir = "packages/desktop/release"
+          $installer = Join-Path $releaseDir "Roblox-Studio-Bridge-Setup-$version.exe"
+          $blockmap = "$installer.blockmap"
+          $metadata = Join-Path $releaseDir "latest.yml"
+
+          foreach ($file in @($installer, $blockmap, $metadata)) {
+            if (-not (Test-Path $file -PathType Leaf)) {
+              throw "Required release asset is missing: $file"
+            }
+          }
+
+          # Publish metadata last, and keep the release hidden until every
+          # referenced binary is already attached.
+          gh release create $tag $installer $blockmap $metadata --draft --verify-tag --title $version --notes "Roblox Studio Bridge $version"
+          if ($LASTEXITCODE -ne 0) { throw "Could not create draft release $tag" }
+
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish completed release $tag" }
