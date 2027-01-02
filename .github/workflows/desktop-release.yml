@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-publish:
     runs-on: windows-latest
@@ -48,6 +52,45 @@ jobs:
           $blockmap = "$installer.blockmap"
           $metadata = Join-Path $releaseDir "latest.yml"
 
+          if (-not (Test-Path $installer -PathType Leaf)) {
+            throw "Required release asset is missing: $installer"
+          }
+          if (-not (Test-Path $blockmap -PathType Leaf)) {
+            throw "Required release asset is missing: $blockmap"
+          }
+
+          # electron-builder does not emit updater metadata with --publish never.
+          # Generate electron-updater's latest.yml from the finished installer.
+          $env:RSB_VERSION = $version
+          $env:RSB_RELEASE_DIR = $releaseDir
+          @'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const crypto = require("node:crypto");
+          const version = process.env.RSB_VERSION;
+          const dir = process.env.RSB_RELEASE_DIR;
+          const fileName = `Roblox-Studio-Bridge-Setup-${version}.exe`;
+          const installerPath = path.join(dir, fileName);
+          const installer = fs.readFileSync(installerPath);
+          const sha512 = crypto.createHash("sha512").update(installer).digest("base64");
+          const blockMapPath = installerPath + ".blockmap";
+          const blockMapSize = fs.statSync(blockMapPath).size;
+          const metadata = [
+            `version: ${version}`,
+            "files:",
+            `  - url: ${fileName}`,
+            `    sha512: ${sha512}`,
+            `    size: ${installer.length}`,
+            `    blockMapSize: ${blockMapSize}`,
+            `path: ${fileName}`,
+            `sha512: ${sha512}`,
+            `releaseDate: '${new Date().toISOString()}'`,
+            ""
+          ].join("\n");
+          fs.writeFileSync(path.join(dir, "latest.yml"), metadata, "utf8");
+          '@ | node
+
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate updater metadata." }
           foreach ($file in @($installer, $blockmap, $metadata)) {
             if (-not (Test-Path $file -PathType Leaf)) {
               throw "Required release asset is missing: $file"
