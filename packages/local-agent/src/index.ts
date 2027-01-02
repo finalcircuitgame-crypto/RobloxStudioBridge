@@ -1105,7 +1105,26 @@ const activeRemoteJobs = new Set<string>();
 const MAX_CONCURRENT_REMOTE_JOBS = 1;
 
 async function processRemoteJob(job: BridgeRequest): Promise<void> {
-  if (job.expiresAt <= Date.now()) return;
+  if (job.expiresAt <= Date.now()) {
+    // Never leak the job ID in activeRemoteJobs: the worker uses this set for
+    // backpressure, so an early return without cleanup permanently stalls polls.
+    try {
+      const expired = await remoteAgentRequest("/api/v1/agent/result", {
+        id: job.id,
+        ok: false,
+        error: "Studio command expired before it could be dispatched."
+      });
+      if (!expired.ok) {
+        console.error(`Could not report expired relay request ${job.id}: HTTP ${expired.status}.`);
+      }
+    } catch (error) {
+      console.error(`Could not report expired relay request ${job.id}:`,
+        error instanceof Error ? error.message : error);
+    } finally {
+      activeRemoteJobs.delete(job.id);
+    }
+    return;
+  }
   let controlResult: unknown;
   try {
     if (["start_video_recording", "stop_video_recording", "stop_test"].includes(job.tool)) controlResult = await runHostControl(job.tool);
