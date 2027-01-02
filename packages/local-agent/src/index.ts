@@ -1098,7 +1098,11 @@ async function remoteAgentRequest(path: string, body?: unknown): Promise<Respons
 }
 
 const activeRemoteJobs = new Set<string>();
-const MAX_CONCURRENT_REMOTE_JOBS = 24;
+// The Studio plugin intentionally executes one command at a time. Fetching
+// 24 remote jobs concurrently only fills its pending queue, lets slow commands
+// starve newer requests, and can leave callers with requests that expire before
+// Studio reaches them. Keep one remote Studio job in flight per local agent.
+const MAX_CONCURRENT_REMOTE_JOBS = 1;
 
 async function processRemoteJob(job: BridgeRequest): Promise<void> {
   if (job.expiresAt <= Date.now()) return;
