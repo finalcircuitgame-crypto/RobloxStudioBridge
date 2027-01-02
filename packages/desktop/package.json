@@ -65,6 +65,7 @@
         "repo": "RobloxStudioBridge",
         "releaseType": "release"
       }
-    ]
+    ],
+    "artifactName": "Roblox-Studio-Bridge-Setup-${version}.${ext}"
   }
 }
